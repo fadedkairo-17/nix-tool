@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+nix-tool-reports/
+result
+*.egg-info/
+build/
+dist/

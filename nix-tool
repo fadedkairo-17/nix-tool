@@ -1,0 +1,25 @@
+#!/bin/sh
+# Nix Tool launcher: finds Python 3.8+ (or borrows one from nix) and runs the scanner.
+SELF=$0
+if command -v readlink >/dev/null 2>&1; then
+  SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+fi
+DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd -P)
+
+for py in python3 python; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+    exec "$py" "$DIR/nix-tool.py" "$@"
+  fi
+done
+
+if command -v nix-shell >/dev/null 2>&1; then
+  echo "nix-tool: no python3 on PATH, borrowing one with nix-shell..." >&2
+  quoted=""
+  for arg in "$@"; do
+    quoted="$quoted '$(printf '%s' "$arg" | sed "s/'/'\\\\''/g")'"
+  done
+  exec nix-shell -p python3 --run "python3 '$DIR/nix-tool.py'$quoted"
+fi
+
+echo "nix-tool: Python 3.8 or newer is required. Install python3 with your package manager." >&2
+exit 127

@@ -1,0 +1,159 @@
+<p align="center"><img src="assets/banner.svg" alt="Nix Tool" width="720"></p>
+
+# Nix Tool
+
+A transparent, read-only **Minecraft screenshare scanner** for Linux (NixOS, Arch, Debian/Ubuntu, Fedora, ...) and Windows.
+
+When server staff ask a player to "screenshare", the player runs Nix Tool on their own computer while sharing
+their screen. It looks for cheat clients, injected code and leftover traces, tells you **exactly where each trace
+was found**, and saves an HTML + JSON report.
+
+- **No dependencies.** Python 3.8+ standard library only. `git clone` and run.
+- **Read-only.** It never changes, deletes or uploads anything, and contains no network code.
+- **Consent first.** It explains what it will read and waits for the player to type `yes`.
+
+## Quick start
+
+### Linux (Arch, Debian, Ubuntu, Fedora, ...)
+
+```sh
+git clone https://github.com/YOUR-USER/nix-tool.git
+cd nix-tool
+./nix-tool
+```
+
+### NixOS
+
+```sh
+git clone https://github.com/YOUR-USER/nix-tool.git
+cd nix-tool
+./nix-tool                 # borrows python3 through nix-shell if it is not installed
+# or, with flakes:
+nix run .                  # from the clone
+nix run github:YOUR-USER/nix-tool
+```
+
+### Windows
+
+```bat
+git clone https://github.com/YOUR-USER/nix-tool.git
+cd nix-tool
+nix-tool.bat
+```
+
+Run it as the same user that runs the game, and **keep Minecraft open** while scanning so the live-process
+checks can run. On Windows, an administrator terminal additionally unlocks the Prefetch check.
+
+## What it checks
+
+| Area | What it looks for |
+| --- | --- |
+| Running programs | Auto clickers, macro tools (AutoHotkey, xdotool, ydotool), memory editors, DLL injectors |
+| The Minecraft process | `-javaagent` / native agents, `LD_PRELOAD` injection, ptrace attachment, JVM attach socket, jars the game has open that were **deleted from disk** (Linux), DLLs loaded from odd folders (Windows) |
+| Mods folders | Known cheat clients by mod id and Java package, unknown clients by cheat-module class names (KillAura, AimAssist, ...), jars nested inside jars, jars hidden under another extension, jars changed after the game started, loader stubs with every class in the default package |
+| Disguised mods | Jars that pretend to be a Fabric API module, e.g. a loose `fabric-rendering-indigo` jar (see below) |
+| Versions / libraries | Cheat client versions and launcher libraries (Impact, Wurst, Baritone, ...) |
+| Leftover settings | Folders cheat clients leave in the game directory (`meteor-client`, `wurst`, `prestige`, ...) |
+| Game logs | Mods the game actually loaded, including ones no longer on disk |
+| Resource packs | X-ray packs, and whether they are enabled |
+| Leftovers elsewhere | Downloads, Desktop, home, temp, Trash / Recycle Bin, recent-files lists, Windows Prefetch |
+
+Supported launchers: the official launcher, Prism Launcher, PolyMC, MultiMC, ATLauncher, Modrinth App,
+CurseForge, GDLauncher, Technic, TLauncher, Lunar, Feather, including Flatpak installs. The folder of any
+*running* game is always scanned. Add anything else with `--path DIR`.
+
+### Where traces were found
+
+Every finding prints a `found in:` line with the place and the exact path, and the report ends with a summary
+per client:
+
+```
+❄ Where client traces were found
+  Volt Client  2 places
+    ✖ Minecraft Launcher game log → ~/.minecraft/logs/latest.log
+    ✖ running game (pid 426) deleted jar → ~/.minecraft/mods/volt-1.4.jar
+  Grim Client  2 places
+    ▲ Minecraft Launcher versions folder → ~/.minecraft/versions/Grim-1.8.9
+    ▲ Downloads folder → ~/Downloads/GrimClient.AppImage
+```
+
+Paths are shortened to `~` so the report does not show the account name; use `--full-paths` for full paths.
+
+### About "Fabric Renderer Indigo"
+
+`fabric-renderer-indigo` is a real, harmless module that ships **inside Fabric API**. Because nearly every Fabric
+player has it, cheat loaders borrow the name. Nix Tool therefore treats it three ways:
+
+- bundled inside Fabric API (or another mod): listed as **INFO**, normal;
+- a loose jar that really is the module: **SUSPICIOUS**, compare its sha256 with the official release;
+- a jar *named* like it (for example `fabric-rendering-indigo-v2.jar`) whose mod id or classes are something
+  else: **DETECTED** as an impersonation.
+
+## Results
+
+| Level | Meaning |
+| --- | --- |
+| `DETECTED` | Matches a known cheat signature, or is built like one. Exit code 2. |
+| `SUSPICIOUS` | Needs a human look: a name match, an odd injection, a leftover folder. Exit code 1. |
+| `INFO` | Context for staff. Hidden in the terminal unless `--show-info`, always in the report. |
+| `CLEAN` | Nothing matched. Exit code 0. |
+
+Reports are written to `./nix-tool-reports/` as `.html` (open in a browser) and `.json`. The **report
+fingerprint** printed at the end is also inside the files, so staff can check a file they were sent matches
+what they saw on screen.
+
+## Options
+
+```
+-y, --yes          skip the consent prompt (you already agreed to the scan)
+--deep             also search inside every class file for cheat strings (slower, catches obfuscated jars)
+--path DIR         extra Minecraft folder to scan (repeatable)
+--out DIR          where to save the report (default ./nix-tool-reports)
+--no-report        do not write report files
+--json             print the report as JSON
+--recent-hours N   how far back "recent" deletions and old logs go (default 48)
+--full-paths       do not shorten the home folder to ~
+--show-info        list INFO items in the terminal
+--no-color         plain output
+--signatures FILE  use another signatures.json
+```
+
+## Adding signatures
+
+Everything the tool recognises lives in [`nixtool/data/signatures.json`](nixtool/data/signatures.json). A client
+entry looks like this:
+
+```json
+{"name": "Volt Client", "kind": "ghost client", "severity": "detected",
+ "ids": ["volt"], "packages": ["com/example/volt"], "names": ["voltclient", "volt-client"],
+ "loose_names": ["volt"], "strings": ["volt client"], "config_dirs": ["volt"]}
+```
+
+- `ids` - Fabric/Forge mod ids. `packages` - Java packages inside the jar (most reliable).
+- `names` - distinctive words matched in file names, command lines and logs.
+- `loose_names` - short words only trusted in file and version-folder names.
+- `strings` - text searched inside class files with `--deep`. `config_dirs` - folders the client leaves behind.
+- `"hashes": {"<sha256>": "Client name"}` at the top level flags an exact file.
+
+The Prestige, Grim and Volt entries currently match on **names, mod ids and leftover folders only**. If you have a
+sample, add its real Java package or sha256 to make the match certain.
+
+## Limits and fair use
+
+- This is a heuristic scanner, not proof. A renamed, private or kernel-level cheat can evade it, and a
+  `SUSPICIOUS` line is a reason to look, not a verdict. A person should make the final call.
+- Many items are legitimate on some servers (Freecam, Baritone, replay tools). Check them against your rules.
+- Only run it on a computer whose owner agreed. It is built to be run *by the player*, in the open.
+- It deliberately does not read browser history, chats, documents or shell history.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+## Licence and credits
+
+Code: MIT, see [LICENSE](LICENSE). The logo is an icy rendition of the NixOS snowflake, derived from the
+NixOS logo by Simon Frankau and Tim Cuthbertson (CC BY 4.0). Nix Tool is not affiliated with or endorsed by
+NixOS, Mojang or Microsoft.

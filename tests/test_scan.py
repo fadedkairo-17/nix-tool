@@ -1,0 +1,306 @@
+"""End-to-end tests against a fake home folder. Run: python -m unittest discover -s tests"""
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from nixtool import cli, instances, jars, procs, report, scan_logs, scan_mods, scan_procs, scan_traces, signatures  # noqa: E402
+from nixtool.core import Context  # noqa: E402
+
+
+def make_jar(path, files):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return path
+
+
+def jar_bytes(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def fabric(mod_id, name=None, version="1.0.0"):
+    return json.dumps({"schemaVersion": 1, "id": mod_id, "name": name or mod_id, "version": version})
+
+
+class FakeHome(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.join(self.tmp.name, "home", "player")
+        self.mc = os.path.join(self.home, ".minecraft")
+        os.makedirs(os.path.join(self.mc, "mods"))
+        self.sigs = signatures.load()
+        self.ctx = Context(self.sigs, home=self.home, system="Linux", proc_root=os.path.join(self.tmp.name, "proc"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mod(self, name, files):
+        return make_jar(os.path.join(self.mc, "mods", name), files)
+
+    def scan_folders(self):
+        found = instances.discover(self.ctx)
+        for inst in found:
+            scan_mods.scan(self.ctx, inst)
+        for inst in found:
+            scan_logs.scan(self.ctx, inst)
+        return found
+
+    def titles(self, severity=None):
+        return [f.title for f in self.ctx.findings if severity is None or f.severity == severity]
+
+    def find(self, text):
+        return [f for f in self.ctx.findings if text in f.title]
+
+
+class JarTests(FakeHome):
+    def test_known_client_by_id_and_package(self):
+        self.mod("totally-legit.jar", {"fabric.mod.json": fabric("wurst"), "net/wurstclient/hacks/KillauraHack.class": b"x"})
+        self.scan_folders()
+        hit = self.find("Wurst")[0]
+        self.assertEqual(hit.severity, "detected")
+        self.assertEqual(hit.client, "Wurst")
+        self.assertIn("mods folder", hit.location)
+        self.assertTrue(hit.path.endswith("totally-legit.jar"))
+        self.assertTrue(hit.path.startswith("~"), hit.path)
+
+    def test_clean_mod_is_not_flagged(self):
+        self.mod("sodium-0.5.8.jar", {"fabric.mod.json": fabric("sodium"), "me/jellysquid/mods/sodium/SodiumClientMod.class": b"x",
+                                      "me/jellysquid/mods/sodium/ScaffoldingBlockMixin.class": b"x"})
+        self.mod("krypton-0.2.3.jar", {"fabric.mod.json": fabric("krypton"), "me/steinborn/krypton/Krypton.class": b"x"})
+        self.scan_folders()
+        self.assertEqual(self.ctx.findings, [])
+
+    def test_unknown_client_by_module_names(self):
+        names = ["KillAura", "AimAssist", "TriggerBot", "Reach", "Velocity", "AutoTotem"]
+        self.mod("optimizer.jar", {"fabric.mod.json": fabric("optimizer"), **{"a/b/%s.class" % n: b"x" for n in names}})
+        self.scan_folders()
+        self.assertEqual(self.find("Cheat modules inside")[0].severity, "detected")
+
+    def test_nested_jar_and_deep_strings(self):
+        inner = jar_bytes({"fabric.mod.json": fabric("meteor-client"), "meteordevelopment/meteorclient/Main.class": b"x"})
+        self.mod("lib.jar", {"fabric.mod.json": fabric("lib"), "META-INF/jars/inner.jar": inner})
+        self.mod("obf.jar", {"fabric.mod.json": fabric("obf"), "a/a.class": b"..KillAura..AimAssist..TriggerBot.."})
+        self.mod("obf2.jar", {"fabric.mod.json": fabric("obf2"), "a/b.class": b"..Welcome to Prestige Client.."})
+        self.ctx.deep = True
+        self.scan_folders()
+        self.assertEqual(self.find("Meteor Client")[0].severity, "detected")
+        self.assertTrue(self.find("Cheat-like strings inside obf.jar"))
+        self.assertEqual(self.find("Prestige Client")[0].client, "Prestige Client")
+
+    def test_server_plugin_is_downgraded(self):
+        names = ["KillAuraA", "AimAssistB", "TriggerBotC", "NoFallD", "AntiBotE"]
+        self.mod("anticheat.jar", {"plugin.yml": "name: AC", **{"ac/checks/%s.class" % n: b"x" for n in names}})
+        self.scan_folders()
+        self.assertEqual({f.severity for f in self.ctx.findings if "anticheat" in f.title.lower() or "Cheat" in f.title}, {"info"})
+
+    def test_hidden_extension_and_hash(self):
+        path = self.mod("notes.txt", {"x/KillAura.class": b"x", "x/AimAssist.class": b"x"})
+        self.scan_folders()
+        self.assertTrue(self.find("Jar hidden under another file extension"))
+        raw = dict(self.sigs.raw, hashes={jars.sha256_file(path): "Volt Client"})
+        ctx = Context(signatures.Signatures(raw), home=self.home, system="Linux")
+        for inst in instances.discover(ctx):
+            scan_mods.scan(ctx, inst)
+        self.assertTrue([f for f in ctx.findings if f.client == "Volt Client" and f.severity == "detected"])
+
+
+class RequestedClientTests(FakeHome):
+    def test_prestige_grim_volt_traces_and_locations(self):
+        self.mod("volt-1.4.jar", {"fabric.mod.json": fabric("volt"), "a/b.class": b"x"})
+        os.makedirs(os.path.join(self.mc, "prestige"))
+        os.makedirs(os.path.join(self.mc, "versions", "Grim-1.8.9"))
+        dl = os.path.join(self.home, "Downloads")
+        os.makedirs(dl)
+        for name, data in (("GrimClient.exe", b"MZ"), ("GrimAC-2.3.61.jar", b"not a zip"),
+                           ("voltage-calculator.zip", b"PK\x05\x06" + b"\0" * 18)):
+            with open(os.path.join(dl, name), "wb") as fh:
+                fh.write(data)
+        found = self.scan_folders()
+        scan_traces.scan(self.ctx, skip_roots=[i.path for i in found])
+        traces = report.client_traces(self.ctx.findings)
+        self.assertEqual(set(traces), {"Volt Client", "Prestige Client", "Grim Client"})
+        places = {name: sorted(f.location for f in items) for name, items in traces.items()}
+        self.assertIn("mods folder", places["Volt Client"][0])
+        self.assertIn("game folder", places["Prestige Client"][0])
+        self.assertEqual(len(places["Grim Client"]), 2)
+        self.assertTrue(any("Downloads" in p for p in places["Grim Client"]))
+        self.assertTrue(any("versions folder" in p for p in places["Grim Client"]))
+        for items in traces.values():
+            for f in items:
+                self.assertTrue(f.path, "every client trace must say where it was found")
+
+    def test_fabric_renderer_indigo(self):
+        indigo = jar_bytes({"fabric.mod.json": fabric("fabric-renderer-indigo"),
+                            "net/fabricmc/fabric/impl/client/indigo/Indigo.class": b"x"})
+        self.mod("fabric-api-0.92.0.jar", {"fabric.mod.json": fabric("fabric-api"),
+                                             "META-INF/jars/fabric-renderer-indigo-1.5.0.jar": indigo})
+        self.scan_folders()
+        bundled = self.find("Fabric Renderer Indigo")
+        self.assertEqual([f.severity for f in bundled], ["info"])
+        self.assertIn("fabric-renderer-indigo-1.5.0.jar", bundled[0].detail)
+
+    def test_fabric_renderer_indigo_loose_and_fake(self):
+        self.mod("fabric-renderer-indigo-1.5.0.jar", {"fabric.mod.json": fabric("fabric-renderer-indigo"),
+                                                       "net/fabricmc/fabric/impl/client/indigo/Indigo.class": b"x"})
+        self.scan_folders()
+        self.assertEqual([f.severity for f in self.find("Fabric Renderer Indigo as a separate jar")], ["suspicious"])
+        os.remove(os.path.join(self.mc, "mods", "fabric-renderer-indigo-1.5.0.jar"))
+        self.ctx = Context(self.sigs, home=self.home, system="Linux")
+        self.mod("fabric-renderer-indigo-1.5.1.jar", {"fabric.mod.json": fabric("fabric-renderer-indigo"),
+                                                       "net/fabricmc/fabric/impl/client/indigo/Indigo.class": b"x",
+                                                       "dev/hidden/client/Loader.class": b"x"})
+        self.mod("fabric-rendering-indigo.jar", {"fabric.mod.json": fabric("somethingelse"), "q/w.class": b"x"})
+        self.scan_folders()
+        fake = self.find("Jar disguised as Fabric Renderer Indigo")[0]
+        self.assertEqual(fake.severity, "detected")
+        self.assertIn("dev.hidden", " ".join(fake.evidence))
+        imp = self.find("Jar impersonating Fabric Renderer Indigo")[0]
+        self.assertEqual((imp.severity, imp.client), ("detected", "Fabric Renderer Indigo"))
+        self.assertIn('"somethingelse"', imp.detail)
+
+    def test_default_package_loader_stub(self):
+        self.mod("fabric-rendering-indigo-v2.jar", {"fabric.mod.json": fabric("fix"), "a.class": b"x", "b.class": b"x"})
+        self.mod("resources-only-renderer-indigo.jar", {"fabric.mod.json": fabric("pack"), "assets/x.png": b"x"})
+        self.scan_folders()
+        imp = self.find("Jar impersonating Fabric Renderer Indigo")[0]
+        self.assertEqual(imp.severity, "detected")
+        self.assertIn("(default package)", " ".join(imp.evidence))
+        self.assertTrue(self.find("every class in the default package"))
+        self.assertEqual([f.severity for f in self.find("File named like Fabric Renderer Indigo")], ["suspicious"])
+
+
+class LogAndTraceTests(FakeHome):
+    def test_log_loaded_mods_and_chat_is_ignored(self):
+        self.mod("sodium.jar", {"fabric.mod.json": fabric("sodium"), "s/S.class": b"x"})
+        os.makedirs(os.path.join(self.mc, "logs"))
+        with open(os.path.join(self.mc, "logs", "latest.log"), "w") as fh:
+            fh.write("[12:00:00] [main/INFO]: Loading 4 mods:\n\t- fabricloader 0.15.0\n\t- meteor-client 0.5.6\n"
+                     "\t   \\-- baritone 1.10.2\n\t- sodium 0.5.8\n[12:00:01] [main/INFO]: done\n"
+                     "[12:05:00] [Render thread/INFO]: [CHAT] <bob> is wurst any good?\n"
+                     "[12:06:00] [Render thread/WARN]: Requested creation of existing team 'shore_xray_aqua'\n")
+        self.scan_folders()
+        self.assertEqual(self.find("Meteor Client was loaded")[0].severity, "detected")
+        self.assertFalse(self.find("Wurst"))
+        self.assertFalse(self.find("X-ray"))
+        missing = self.find("not in the mods folder")[0]
+        self.assertIn("meteor-client", missing.detail)
+        self.assertNotIn("sodium", missing.detail)
+        self.assertEqual(scan_logs.loaded_mod_ids("x Loading 2 mods: fabricloader@0.11, wurst@7.1"), ["fabricloader", "wurst"])
+
+    def test_linux_trash(self):
+        trash = os.path.join(self.home, ".local", "share", "Trash")
+        os.makedirs(os.path.join(trash, "info"))
+        make_jar(os.path.join(trash, "files", "a.jar"), {"fabric.mod.json": fabric("liquidbounce"), "x/y.class": b"x"})
+        with open(os.path.join(trash, "info", "a.jar.trashinfo"), "w") as fh:
+            fh.write("[Trash Info]\nPath=%s/.minecraft/mods/perf%%20boost.jar\nDeletionDate=2026-12-19T10:00:00\n" % self.home)
+        scan_traces.scan(self.ctx)
+        hit = self.find("LiquidBounce")[0]
+        self.assertEqual((hit.severity, hit.location), ("detected", "Trash"))
+        self.assertEqual(hit.path, "~/.minecraft/mods/perf boost.jar")
+
+    def test_recycle_bin_record(self):
+        name = "C:\\Users\\p\\Downloads\\Volt.jar"
+        raw = struct.pack("<qqq", 2, 1234, int((1766138400 + 11644473600) * 1e7)) + struct.pack("<i", len(name) + 1) \
+            + (name + "\0").encode("utf-16-le")
+        self.assertEqual(scan_traces.parse_recycle_info(raw), (name, 1234, 1766138400.0))
+        old = struct.pack("<qqq", 1, 5, 0) + (name + "\0").encode("utf-16-le").ljust(520, b"\0")
+        self.assertEqual(scan_traces.parse_recycle_info(old)[0], name)
+
+    def test_windows_process_json(self):
+        text = '\ufeff[{"ProcessId":10,"Name":"javaw.exe","ExecutablePath":"C:\\\\j\\\\bin\\\\javaw.exe",' \
+               '"CommandLine":"javaw.exe -javaagent:C:\\\\x\\\\a.jar net.minecraft.client.main.Main --gameDir C:\\\\mc","Start":1766138400},' \
+               '{"ProcessId":11,"Name":"AutoHotkey64.exe","ExecutablePath":null,"CommandLine":null,"Start":0}]'
+        game, ahk = procs.parse_windows_json(text)
+        self.assertTrue(procs.is_minecraft(game))
+        self.assertEqual(game.arg("--gameDir"), "C:\\mc")
+        self.assertEqual(self.sigs.tool_for(next(iter(ahk.bases)))["name"], "AutoHotkey")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "needs symlinks in a fake /proc")
+class LinuxProcTests(FakeHome):
+    def fake_proc(self, pid, argv, exe, env=b"", fds=(), tracer=0, maps=""):
+        d = os.path.join(self.ctx.proc_root, str(pid))
+        os.makedirs(os.path.join(d, "fd"))
+        def put(name, data, base=d):
+            with open(os.path.join(base, name), "wb") as fh:
+                fh.write(data if isinstance(data, bytes) else data.encode())
+
+        put("cmdline", b"\0".join(a.encode() for a in argv) + b"\0")
+        put("comm", os.path.basename(exe) + "\n")
+        put("stat", "%d (java) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5000 0 0\n" % pid)
+        put("status", "Name:\tjava\nTracerPid:\t%d\n" % tracer)
+        put("environ", env)
+        put("maps", maps)
+        put("stat", "cpu 0\nbtime 1766000000\n", self.ctx.proc_root)
+        os.symlink(exe, os.path.join(d, "exe"))
+        os.symlink(self.mc, os.path.join(d, "cwd"))
+        for i, target in enumerate(fds):
+            os.symlink(target, os.path.join(d, "fd", str(i + 3)))
+
+    def test_game_process_checks(self):
+        evil = make_jar(os.path.join(self.home, "Downloads", "helper.jar"),
+                        {"dev/lvstrng/argon/Argon.class": b"x"})
+        self.fake_proc(4242, ["java", "-javaagent:/opt/agent/inject.jar", "-noverify", "net.minecraft.client.main.Main",
+                              "--gameDir", self.mc, "--version", "1.21"], "/usr/lib/jvm/bin/java",
+                       env=b"LD_PRELOAD=/home/x/libhook.so:/usr/lib/libgamemodeauto.so.0\0HOME=/home/x\0",
+                       fds=[evil, self.mc + "/mods/gone.jar (deleted)"], tracer=77,
+                       maps="7f00-7f01 r-xp 0 0:0 1 /dev/shm/libcheat.so\n7f02-7f03 r-xp 0 0:0 2 /usr/lib/libc.so.6\n")
+        self.fake_proc(5000, ["xdotool", "click", "1"], "/usr/bin/xdotool")
+        games = scan_procs.scan(self.ctx, procs.list_processes(self.ctx))
+        self.assertEqual([g.pid for g in games], [4242])
+        self.assertEqual(games[0].start, 1766000050.0)
+        titles = " | ".join(self.titles())
+        for expected in ("xdotool is running", "Java agent loaded into the game", "Bytecode verification is turned off",
+                         "Library force-loaded into the game (LD_PRELOAD)", "being traced by another process",
+                         "jar open that was deleted", "loaded a jar from an unusual folder", "Argon (ghost client)",
+                         "Native library loaded from an unusual folder"):
+            self.assertIn(expected, titles)
+        preload = self.find("force-loaded")
+        self.assertEqual([f.path for f in preload], ["/home/x/libhook.so"])
+        found = instances.discover(self.ctx, games)
+        self.assertTrue(found[0].running)
+
+
+class CliTests(FakeHome):
+    def test_json_report_and_exit_code(self):
+        self.mod("wurst.jar", {"fabric.mod.json": fabric("wurst"), "net/wurstclient/W.class": b"x"})
+        out_dir = os.path.join(self.tmp.name, "out")
+        old = sys.stdout
+        sys.stdout = buf = io.StringIO()
+        try:
+            code = cli.main(["--json", "--home", self.home, "--path", self.mc, "--out", out_dir])
+        finally:
+            sys.stdout = old
+        data = json.loads(buf.getvalue())
+        self.assertEqual(code, 2)
+        self.assertEqual(data["verdict"], "detected")
+        self.assertIn("Wurst", data["client_traces"])
+        self.assertTrue(data["client_traces"]["Wurst"][0]["path"])
+        files = sorted(os.listdir(out_dir))
+        self.assertEqual([f.rsplit(".", 1)[1] for f in files], ["html", "json"])
+        with open(os.path.join(out_dir, files[0]), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn("Where client traces were found", page)
+        self.assertIn("<svg", page)
+
+    def test_logo_copies_match(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "assets", "logo.svg"), "rb") as fa, \
+                open(os.path.join(root, "nixtool", "data", "logo.svg"), "rb") as fb:
+            self.assertEqual(fa.read(), fb.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
