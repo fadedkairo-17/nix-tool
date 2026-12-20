@@ -17,7 +17,7 @@ was found**, and saves an HTML + JSON report.
 ### Linux (Arch, Debian, Ubuntu, Fedora, ...)
 
 ```sh
-git clone https://github.com/YOUR-USER/nix-tool.git
+git clone https://github.com/fadedkairo-17/nix-tool.git
 cd nix-tool
 ./nix-tool
 ```
@@ -25,17 +25,18 @@ cd nix-tool
 ### NixOS
 
 ```sh
-git clone https://github.com/YOUR-USER/nix-tool.git
+git clone https://github.com/fadedkairo-17/nix-tool.git
 cd nix-tool
 ./nix-tool                 # borrows python3 through nix-shell if it is not installed
 # or, with flakes:
 nix run .                  # from the clone
-nix run github:YOUR-USER/nix-tool
+nix run github:fadedkairo-17/nix-tool
 ```
 
 ### Windows
 
-Easiest: download **`nix-tool.exe`** and double-click it. It needs no Python. The main screen gives two choices:
+Easiest: download **`nix-tool.exe`** from the
+[latest release](https://github.com/fadedkairo-17/nix-tool/releases/latest) and double-click it. It needs no Python. The main screen gives two choices:
 
 - **Scan current game** - checks the Minecraft that is running right now for injected and loaded clients
   (Java agents, injected DLLs, loaded mods, the current log). Takes a few seconds.
@@ -52,7 +53,7 @@ The exes are not code-signed, so Windows SmartScreen may show "Windows protected
 choose *More info* then *Run anyway*, or build them yourself:
 
 ```bat
-git clone https://github.com/YOUR-USER/nix-tool.git
+git clone https://github.com/fadedkairo-17/nix-tool.git
 cd nix-tool
 python -m pip install pyinstaller
 python tools\build_exe.py
