@@ -22,6 +22,18 @@ cd nix-tool
 ./nix-tool
 ```
 
+### Debian, Ubuntu, Mint, Pop!_OS (.deb)
+
+```sh
+wget https://github.com/fadedkairo-17/nix-tool/releases/latest/download/nix-tool_0.1.0_all.deb
+sudo apt install ./nix-tool_0.1.0_all.deb
+nix-tool            # terminal scan
+nix-tool --gui      # the window (apt also offers python3-tk for it)
+```
+
+The package puts `nix-tool` on your PATH and adds a "Nix Tool" entry to the application menu. Remove it with
+`sudo apt remove nix-tool`. Build it yourself with `sh tools/build_deb.sh`.
+
 ### NixOS
 
 ```sh
@@ -195,7 +207,7 @@ python3 -m unittest discover -s tests
 ```
 
 `python tools/make_icon.py` redraws the icon files (pure standard library, no Pillow), and
-`python tools/build_exe.py` builds the Windows exes. The window lives in `nixtool/gui.py` and the snowflake
+`python tools/build_exe.py` builds the Windows exes, and `sh tools/build_deb.sh` builds the `.deb`. The window lives in `nixtool/gui.py` and the snowflake
 renderer in `nixtool/snowflake.py`.
 
 ## Licence and credits
