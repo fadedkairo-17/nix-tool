@@ -43,17 +43,20 @@ def check_file(ctx, full, where, shown_path=None, when_text=""):
         info = jars.analyze(full, ctx.sigs, ctx.deep)
         info.path, info.name = shown, name
         jars.report(info, ctx, "trace", where)
-    else:
-        for client, token in ctx.sigs.by_filename(name):
-            ctx.add("suspicious" if client.get("severity") != "info" else "info", "trace",
-                    "File named like %s (%s)" % (client["name"], client.get("kind", "cheat")),
-                    'file name contains "%s"%s' % (token, when_text), shown, client=client["name"], location=where)
-        tool = ctx.sigs.tool_for(os.path.splitext(low)[0])
-        if tool:
-            ctx.add("info", "trace", "%s file (%s)" % (tool["name"], tool["kind"]),
-                    "program file present%s" % when_text, shown, location=where)
+        return
+    stem = os.path.splitext(low)[0]
+    tool = ctx.sigs.tool_for(stem)
+    if tool:
+        ctx.add(tool.get("severity", "suspicious"), "trace", "%s program file (%s)" % (tool["name"], tool["kind"]),
+                "file name matches this tool%s" % when_text, shown, location=where)
+        return
+    hits = ctx.sigs.by_filename(name)
+    for client, token in hits:
+        ctx.add("suspicious" if client.get("severity") != "info" else "info", "trace",
+                "File named like %s (%s)" % (client["name"], client.get("kind", "cheat")),
+                'file name contains "%s"%s' % (token, when_text), shown, client=client["name"], location=where)
     keyword = ctx.sigs.trace_keyword(name)
-    if keyword:
+    if keyword and not hits:
         ctx.add("suspicious", "trace", 'File with a cheat-like name: %s' % name,
                 'file name contains "%s"%s' % (keyword, when_text), shown, location=where)
 

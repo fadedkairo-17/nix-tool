@@ -128,4 +128,4 @@ def _scan_resourcepacks(ctx, inst, label):
             active = name.lower() in enabled
             ctx.add("suspicious", "mod", "X-ray resource pack" + (" (enabled)" if active else ""),
                     "enabled in options.txt" if active else "installed but not currently enabled",
-                    os.path.join(packs, name), client="X-ray", location="%s resourcepacks folder" % label)
+                    os.path.join(packs, name), client="X-ray mod", location="%s resourcepacks folder" % label)
