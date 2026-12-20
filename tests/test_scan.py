@@ -274,6 +274,13 @@ class KryptonDoomsdayMacroTests(FakeHome):
         self.assertIn("macro", self.find("Settings file mentions cheat features: keys.json")[0].detail)
         self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("chat-tools.jar")], ["info"])
         self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("pvp.jar")], ["suspicious"])
+        self.ctx = Context(self.sigs, home=self.home, system="Linux")
+        self.mod("ui-lib.jar", {"fabric.mod.json": fabric("uilib"), "u/Macro.class": b"x", "u/Velocity.class": b"x"})
+        self.mod("ghost.jar", {"fabric.mod.json": fabric("ghost"), "g/TotemMacro.class": b"x", "g/Reach.class": b"x",
+                               "g/Velocity.class": b"x"})
+        self.scan_folders()
+        self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("ui-lib.jar")], ["info"])
+        self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("ghost.jar")], ["suspicious"])
 
 
 class LogAndTraceTests(FakeHome):

@@ -242,14 +242,15 @@ def report(info, ctx, category, where):
             [kw_text, skw_text], client=hit["client"])
     flagged = any(h["severity"] != "info" for h in info.signature_hits)
     if not flagged:
-        if len(kw) >= 5:
+        strong = [k for k in kw if k not in ctx.sigs.weak_terms]   # "macro" alone never counts against a mod
+        if len(strong) >= 5:
             add("detected", "Cheat modules inside %s" % info.name,
                 "%d cheat-module class names in one jar" % len(kw), [kw_text])
-        elif len(kw) >= 2:
+        elif len(strong) >= 2:
             add("suspicious", "Cheat-like class names inside %s" % info.name,
                 "%d cheat-module class names in one jar" % len(kw), [kw_text])
-        elif len(kw) == 1 and not info.signature_hits:
-            add("info", "One cheat-like class name inside %s" % info.name, "class name: %s" % kw[0])
+        elif kw and not info.signature_hits:
+            add("info", "Cheat-like class name inside %s" % info.name, "class names: %s" % ", ".join(kw))
         if len(skw) >= 6:
             add("detected", "Cheat features named inside %s" % info.name,
                 "the jar's text mentions %d cheat features" % len(skw), ["mentions: " + ", ".join(skw)])
