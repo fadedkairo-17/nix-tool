@@ -35,6 +35,10 @@ def scan(ctx, all_procs):
             ctx.add(tool.get("severity", "suspicious"), "process", "%s is running (%s)" % (tool["name"], tool["kind"]),
                     "started %s" % fmt_time(p.start) if p.start else "", p.exe or p.cmdline[:200],
                     location=_where(p))
+        said = sorted({term for b in p.bases for term in ctx.sigs.terms_in(b)})
+        if said and not tool:
+            ctx.add("suspicious", "process", "Running program named after a cheat: %s" % p.base,
+                    "program name contains: %s" % ", ".join(said), p.exe or p.cmdline[:200], location=_where(p))
         names = [n for a in [p.exe] + p.argv[:1] for n in ctx.sigs.by_filename(os.path.basename(a.replace("\\", "/")))]
         if not procs.is_java(p):
             for client, token in names:

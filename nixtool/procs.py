@@ -181,6 +181,14 @@ def _split_windows(cmdline):
         return cmdline.split()
 
 
+def _run(cmd, timeout=60):
+    """Run a helper program quietly. A windowed app has no console, so give the child an empty
+    input and stop Windows from opening a console window for it."""
+    flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=timeout, creationflags=flags)
+
+
 def parse_windows_json(text):
     text = text.lstrip("\ufeff").strip()
     if not text:
@@ -200,8 +208,7 @@ def parse_windows_json(text):
 def list_windows():
     for exe in ("powershell", "pwsh"):
         try:
-            out = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", _PS_LIST],
-                                 capture_output=True, timeout=60)
+            out = _run([exe, "-NoProfile", "-NonInteractive", "-Command", _PS_LIST])
             if out.returncode == 0 and out.stdout.strip():
                 return parse_windows_json(out.stdout.decode("utf-8", "replace"))
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -212,7 +219,7 @@ def list_windows():
 def _list_tasklist():
     procs = []
     try:
-        out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, timeout=60)
+        out = _run(["tasklist", "/fo", "csv", "/nh"])
         for line in out.stdout.decode("utf-8", "replace").splitlines():
             cols = [c.strip('"') for c in line.split('","')]
             if len(cols) > 1 and cols[1].isdigit():
@@ -268,7 +275,7 @@ def load_details_windows(p):
 def list_ps():
     procs = []
     try:
-        out = subprocess.run(["ps", "-axww", "-o", "pid=", "-o", "args="], capture_output=True, timeout=60)
+        out = _run(["ps", "-axww", "-o", "pid=", "-o", "args="])
         for line in out.stdout.decode("utf-8", "replace").splitlines():
             pid, _, args = line.strip().partition(" ")
             if pid.isdigit() and args:

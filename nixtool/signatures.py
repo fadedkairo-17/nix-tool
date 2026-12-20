@@ -67,12 +67,30 @@ class Signatures:
                 self._tools[m.lower()] = t
         self._tool_re = _token_regex(self._tools)
 
+        # Cheat terms ("trigger bot", "mace aura", ...): matched with or without a space, dash or
+        # underscore between the words, in class names, text files, logs and file names.
+        self._terms, groups = {}, {}
+        for term in raw.get("cheat_terms", []):
+            words = term.lower().split()
+            self._terms["".join(words)] = " ".join(words)
+            groups.setdefault(words[0], []).append(words[1:])
+        parts = []
+        for first, rests in groups.items():     # grouped by first word so the regex stays fast
+            alts = sorted({r"[\s_\-]?".join(re.escape(w) for w in rest) for rest in rests if rest}, key=len, reverse=True)
+            if alts:
+                parts.append(re.escape(first) + r"[\s_\-]?(?:" + "|".join(alts) + ")")
+            if [] in rests:                      # a single word such as "nuker" must stand alone
+                parts.append(r"(?<![a-z])" + re.escape(first) + r"(?![a-z])")
+        self._compact_terms = sorted(self._terms)
+        self._compact_terms_bytes = [k.encode() for k in self._compact_terms]
+        self.term_re = re.compile("|".join(parts)) if parts else None
+        self.term_re_bytes = re.compile("|".join(parts).encode()) if parts else None
+
         kw = raw.get("module_keywords", {})
-        contains = sorted({k.lower() for k in kw.get("contains", [])}, key=len, reverse=True)
+        contains = sorted({k.lower() for k in kw.get("contains", [])} | {k for k in self._terms if len(k) > 5},
+                          key=len, reverse=True)
         self._kw_contains = re.compile("|".join(re.escape(k) for k in contains)) if contains else None
         self._kw_exact = {k.lower() for k in kw.get("exact", [])}
-        deep = sorted({k.lower() for k in kw.get("deep", [])}, key=len, reverse=True)
-        self.deep_re = re.compile(b"(?i)" + b"|".join(re.escape(k.encode()) for k in deep)) if deep else None
         self._trace_re = _token_regex(raw.get("trace_keywords", []))
 
     # -- lookups ---------------------------------------------------------
@@ -148,10 +166,44 @@ class Signatures:
         return self._tools[m.group(1)] if m else None
 
     def trace_keyword(self, text):
-        if self._trace_re is None or not text:
+        if not text:
             return None
-        m = self._trace_re.search(text.lower())
-        return m.group(1) if m else None
+        m = self._trace_re.search(text.lower()) if self._trace_re is not None else None
+        if m:
+            return m.group(1)
+        found = self.terms_in(text)
+        return found[0] if found else None
+
+    def _canonical(self, matched):
+        if isinstance(matched, bytes):
+            matched = matched.decode("ascii", "replace")
+        return self._terms.get(re.sub(r"[\s_\-]", "", matched.lower()), matched.lower())
+
+    def _lowered(self, data):
+        """Lower-cased data if it might contain a cheat term, else None (a cheap first pass)."""
+        if not data or self.term_re is None:
+            return None
+        low = data.lower()
+        if isinstance(low, (bytes, bytearray)):
+            compact = bytes(low).translate(None, b" _-")
+            return low if any(k in compact for k in self._compact_terms_bytes) else None
+        compact = low.translate({32: None, 95: None, 45: None})
+        return low if any(k in compact for k in self._compact_terms) else None
+
+    def terms_in(self, data):
+        """Sorted cheat terms mentioned in a str or bytes value."""
+        low = self._lowered(data)
+        if low is None:
+            return []
+        regex = self.term_re_bytes if isinstance(low, (bytes, bytearray)) else self.term_re
+        return sorted({self._canonical(m.group(0)) for m in regex.finditer(low)})
+
+    def term_spans(self, text):
+        """Yield (term, position) for each cheat term in a str."""
+        low = self._lowered(text)
+        if low is not None:
+            for m in self.term_re.finditer(low):
+                yield self._canonical(m.group(0)), m.start()
 
     def module_keywords(self, basenames):
         """Cheat-module style names among lower-cased class base names."""

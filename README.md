@@ -35,12 +35,21 @@ nix run github:YOUR-USER/nix-tool
 
 ### Windows
 
-Easiest: download **`nix-tool.exe`** and double-click it. It needs no Python, asks for consent, scans, opens the
-report in your browser and waits for Enter before the window closes. From a terminal it behaves like the
-script: `nix-tool.exe --deep`, `nix-tool.exe --help`, and so on.
+Easiest: download **`nix-tool.exe`** and double-click it. It needs no Python. The main screen gives two choices:
 
-The exe is not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time; choose
-*More info* then *Run anyway*, or build it yourself:
+- **Scan current game** - checks the Minecraft that is running right now for injected and loaded clients
+  (Java agents, injected DLLs, loaded mods, the current log). Takes a few seconds.
+- **Scan whole PC** - every launcher and game folder plus leftovers in Downloads, Desktop, temp, the recycle
+  bin and recent files. Takes about half a minute.
+
+A switch turns on the slower *deep scan*. Results appear in the window with the exact place of every trace,
+and *Open full report* shows the saved HTML report (in `Documents\Nix Tool reports`).
+
+`nix-tool-cli.exe` is the same scanner for a terminal: `nix-tool-cli.exe --game`, `nix-tool-cli.exe --deep`,
+`nix-tool-cli.exe --help`.
+
+The exes are not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time;
+choose *More info* then *Run anyway*, or build them yourself:
 
 ```bat
 git clone https://github.com/YOUR-USER/nix-tool.git
@@ -49,7 +58,13 @@ python -m pip install pyinstaller
 python tools\build_exe.py
 ```
 
-That writes `dist\nix-tool.exe`. With Python installed you can also skip the exe and run `nix-tool.bat`.
+That writes `dist\nix-tool.exe` and `dist\nix-tool-cli.exe`. With Python installed you can also skip the exes
+and run `nix-tool.bat` (terminal) or `nix-tool.bat --gui` (the window).
+
+### The window on Linux
+
+`./nix-tool --gui` opens the same main screen if your Python has tkinter (Debian/Ubuntu `python3-tk`,
+Arch `tk`, Fedora `python3-tkinter`, NixOS `python3Packages.tkinter`). Without it, use the terminal scan.
 
 Run it as the same user that runs the game, and **keep Minecraft open** while scanning so the live-process
 checks can run. On Windows, an administrator terminal additionally unlocks the Prefetch check.
@@ -61,6 +76,7 @@ checks can run. On Windows, an administrator terminal additionally unlocks the P
 | Running programs | Auto clickers, macro tools (AutoHotkey, xdotool, ydotool), memory editors, DLL injectors |
 | The Minecraft process | `-javaagent` / native agents, `LD_PRELOAD` injection, ptrace attachment, JVM attach socket, jars the game has open that were **deleted from disk** (Linux), DLLs loaded from odd folders (Windows) |
 | Mods folders | Known cheat clients by mod id and Java package, unknown clients by cheat-module class names (KillAura, AimAssist, ...), jars nested inside jars, jars hidden under another extension, jars changed after the game started, loader stubs with every class in the default package |
+| Cheat terms | Anything that mentions cheat features such as *trigger bot*, *mace aura*, *auto crystal*, *auto cart*, *anchor macro*, *auto totem* or *aim assist* (spelled with or without spaces, dashes or underscores) in class names, language files, settings files, game logs outside of chat, file names and program names |
 | Disguised mods | Jars that pretend to be a Fabric API module, e.g. a loose `fabric-rendering-indigo` jar (see below) |
 | Versions / libraries | Cheat client versions and launcher libraries (Impact, Wurst, Baritone, ...) |
 | Leftover settings | Folders cheat clients leave in the game directory (`meteor-client`, `wurst`, `prestige`, ...) |
@@ -119,6 +135,8 @@ what they saw on screen.
 
 ```
 -y, --yes          skip the consent prompt (you already agreed to the scan)
+--game             only scan the Minecraft that is running right now
+--gui              open the main screen window
 --deep             also search inside every class file for cheat strings (slower, catches obfuscated jars)
 --path DIR         extra Minecraft folder to scan (repeatable)
 --out DIR          where to save the report (default ./nix-tool-reports)
@@ -147,6 +165,8 @@ entry looks like this:
 - `loose_names` - short words only trusted in file and version-folder names.
 - `strings` - text searched inside class files with `--deep`. `config_dirs` - folders the client leaves behind.
 - `"hashes": {"<sha256>": "Client name"}` at the top level flags an exact file.
+- `"cheat_terms": ["trigger bot", "mace aura", ...]` at the top level is the list of feature names searched for
+  everywhere. Write each with spaces; every spelling (`TriggerBot`, `trigger_bot`, `trigger-bot`) then matches.
 
 The Prestige and Volt entries currently match on **names, mod ids and leftover folders only**; Grim Client is
 additionally matched by its Fabric Renderer Indigo disguise and four known file hashes. If you have a sample
@@ -166,8 +186,9 @@ of any of them, add its real Java package or sha256 to make the match certain.
 python3 -m unittest discover -s tests
 ```
 
-`python tools/make_icon.py` redraws `assets/logo.ico` (pure standard library, no Pillow), and
-`python tools/build_exe.py` builds the Windows exe.
+`python tools/make_icon.py` redraws the icon files (pure standard library, no Pillow), and
+`python tools/build_exe.py` builds the Windows exes. The window lives in `nixtool/gui.py` and the snowflake
+renderer in `nixtool/snowflake.py`.
 
 ## Licence and credits
 

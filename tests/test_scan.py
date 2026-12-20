@@ -96,7 +96,7 @@ class JarTests(FakeHome):
         self.ctx.deep = True
         self.scan_folders()
         self.assertEqual(self.find("Meteor Client")[0].severity, "detected")
-        self.assertTrue(self.find("Cheat-like strings inside obf.jar"))
+        self.assertTrue(self.find("Cheat terms mentioned inside obf.jar"))
         self.assertEqual(self.find("Prestige Client")[0].client, "Prestige Client")
 
     def test_server_plugin_is_downgraded(self):
@@ -191,6 +191,40 @@ class RequestedClientTests(FakeHome):
                                              "META-INF/jars/fabric-renderer-indigo-1.5.0.jar": indigo})
         self.scan_folders()
         self.assertFalse([f for f in self.ctx.findings if f.client == "Grim Client"])
+
+
+class CheatTermTests(FakeHome):
+    def test_term_spellings(self):
+        found = self.sigs.terms_in("TriggerBot mace_aura AUTO-CRYSTAL autoCart Auto Totem snuker nuker")
+        self.assertEqual(found, ["auto cart", "auto crystal", "auto totem", "mace aura", "nuker", "trigger bot"])
+        self.assertEqual(self.sigs.terms_in(b"enableTriggerBotModule"), ["trigger bot"])
+        self.assertEqual(self.sigs.terms_in("sodium options, crystal clear water, shopping cart"), [])
+
+    def test_terms_in_settings_logs_lang_files_and_names(self):
+        os.makedirs(os.path.join(self.mc, "config", "hud"))
+        with open(os.path.join(self.mc, "config", "hud", "modules.json"), "w") as fh:
+            fh.write('{"TriggerBot": {"on": true}, "MaceAura": {}, "autoCrystal": 1, "Auto Cart": 2}')
+        with open(os.path.join(self.mc, "config", "sodium-options.json"), "w") as fh:
+            fh.write('{"quality": "fancy"}')
+        os.makedirs(os.path.join(self.mc, "logs"))
+        with open(os.path.join(self.mc, "logs", "latest.log"), "w") as fh:
+            fh.write("[12:00:00] [Render thread/INFO]: [CHAT] <bob> he has triggerbot\n"
+                     "[12:00:01] [main/INFO]: Enabled module Auto Crystal\n")
+        self.mod("helper.jar", {"fabric.mod.json": fabric("helper"), "pkg/a.class": b"x",
+                                "assets/helper/lang/en_us.json": '{"m.1": "Mace Aura", "m.2": "Auto Cart"}'})
+        self.mod("auto-crystal-1.0.jar", {"fabric.mod.json": fabric("ac"), "pkg/b.class": b"x"})
+        self.scan_folders()
+        cfg = self.find("Settings file mentions cheat features: modules.json")[0]
+        self.assertEqual(cfg.severity, "detected")
+        for term in ("trigger bot", "mace aura", "auto crystal", "auto cart"):
+            self.assertIn(term, cfg.detail)
+        self.assertIn("config folder", cfg.location)
+        self.assertFalse(self.find("sodium-options"))
+        log = self.find("Game log mentions cheat features")[0]
+        self.assertIn("auto crystal", log.detail)
+        self.assertNotIn("trigger bot", log.detail)
+        self.assertIn("mace aura", self.find("Cheat terms mentioned inside helper.jar")[0].detail)
+        self.assertTrue(self.find("File name mentions a cheat: auto-crystal-1.0.jar"))
 
 
 class LogAndTraceTests(FakeHome):
@@ -306,6 +340,30 @@ class CliTests(FakeHome):
             page = fh.read()
         self.assertIn("Where client traces were found", page)
         self.assertIn("<svg", page)
+
+    def test_game_scope_only_scans_the_running_game(self):
+        self.mod("wurst.jar", {"fabric.mod.json": fabric("wurst"), "net/wurstclient/W.class": b"x"})
+        dl = os.path.join(self.home, "Downloads")
+        os.makedirs(dl)
+        with open(os.path.join(dl, "volt.exe"), "wb") as fh:
+            fh.write(b"MZ")
+        # the fake /proc does not exist, so no process (and no running game) is found
+        system, found, games, _ = cli.run_scan(self.ctx, scope="game")
+        self.assertEqual((found, games, self.ctx.findings), ([], [], []))
+        data = report.build(self.ctx, system, found, games, 0.1, "game")
+        self.assertEqual((data["verdict"], data["scope"]), ("nogame", "game"))
+        self.assertIn("NO GAME RUNNING", report.render_html(data))
+
+    def test_snowflake_renderer(self):
+        from nixtool import snowflake
+        plain, tile = snowflake.render(48), snowflake.render(48, tile=True)
+        self.assertEqual((len(plain), len(tile)), (48 * 48 * 4, 48 * 48 * 4))
+        self.assertEqual(plain[3], 0)                      # transparent corner
+        self.assertGreater(plain[(24 * 48 + 8) * 4 + 3], 200)  # an arm of the flake is solid
+        self.assertEqual(tile[(24 * 48 + 1) * 4 + 3], 255)  # the tile fills its edge
+        self.assertTrue(snowflake.png_bytes(16).startswith(b"\x89PNG"))
+        for name in ("logo.ico", "logo.png", "logo.svg", "signatures.json"):
+            self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(snowflake.__file__), "data", name)), name)
 
     def test_logo_copies_match(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

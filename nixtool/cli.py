@@ -24,6 +24,9 @@ Results are printed here and saved as a report file on this computer.
 def parse_args(argv):
     ap = argparse.ArgumentParser(prog="nix-tool", description="Nix Tool - a transparent, read-only Minecraft screenshare scanner.")
     ap.add_argument("-y", "--yes", action="store_true", help="skip the consent prompt (you already agreed to the scan)")
+    ap.add_argument("--game", action="store_true", help="only scan the Minecraft that is running right now "
+                    "(its process, loaded/injected code, mods and log) instead of the whole PC")
+    ap.add_argument("--gui", action="store_true", help="open the main screen window instead of scanning in the terminal")
     ap.add_argument("--deep", action="store_true", help="also search inside every class file for cheat strings (slower)")
     ap.add_argument("--path", action="append", default=[], metavar="DIR", help="extra Minecraft folder to scan (repeatable)")
     ap.add_argument("--out", default="nix-tool-reports", metavar="DIR", help="where to save the HTML/JSON report (default: ./nix-tool-reports)")
@@ -40,15 +43,23 @@ def parse_args(argv):
     return ap.parse_args(argv)
 
 
-def run_scan(ctx, ui=None):
-    """Run every scanner. Returns (system, instances, games, seconds)."""
+def run_scan(ctx, ui=None, scope="pc", progress=None):
+    """Run the scanners. scope "pc" = everything, "game" = only the Minecraft running right now.
+
+    Returns (system, instances, games, seconds). progress(index, total, text) is called per step."""
     started = time.time()
-    steps = ["Reading system information", "Checking running programs", "Finding Minecraft folders",
-             "Scanning mods and versions", "Reading game logs", "Looking for leftover traces"]
+    full = scope != "game"
+    steps = ["Reading system information", "Checking running programs",
+             "Finding Minecraft folders" if full else "Locating the running game's folder",
+             "Scanning mods and versions", "Reading game logs"]
+    if full:
+        steps.append("Looking for leftover traces")
 
     def step(i):
         if ui:
             ui.step(i + 1, len(steps), steps[i])
+        if progress:
+            progress(i + 1, len(steps), steps[i])
 
     step(0)
     system = sysinfo.gather(ctx)
@@ -56,16 +67,22 @@ def run_scan(ctx, ui=None):
     games = scan_procs.scan(ctx, procs.list_processes(ctx))
     step(2)
     found = instances.discover(ctx, games)
+    if not full:
+        found = [inst for inst in found if inst.running]
     step(3)
     for inst in found:
         scan_mods.scan(ctx, inst)
     step(4)
     for inst in found:
         scan_logs.scan(ctx, inst)
-    step(5)
-    scan_traces.scan(ctx, skip_roots=[i.path for i in found])
-    if not found:
-        ctx.note("No Minecraft game folders were found. Use --path DIR if the game lives somewhere unusual.")
+    if full:
+        step(5)
+        scan_traces.scan(ctx, skip_roots=[i.path for i in found])
+        if not found:
+            ctx.note("No Minecraft game folders were found. Use --path DIR if the game lives somewhere unusual.")
+    elif games and not found:
+        ctx.note("The running game's folder could not be located (no --gameDir argument and no readable "
+                 "working directory), so only the process itself was checked.")
     return system, found, games, time.time() - started
 
 
@@ -74,7 +91,8 @@ def print_report(ui, ctx, data, found, show_info):
     ui.heading("System")
     ui.kv("OS", sysinfo_.get("distro", ""))
     ui.kv("Booted", fmt_time(sysinfo_.get("boot_time")))
-    ui.kv("Scan", "%s, %.1fs, signatures %s" % ("deep" if ctx.deep else "standard", data["duration_seconds"], ctx.sigs.version))
+    ui.kv("Scan", "%s, %s, %.1fs, signatures %s" % ("current game only" if data["scope"] == "game" else "whole PC",
+                                                    "deep" if ctx.deep else "standard", data["duration_seconds"], ctx.sigs.version))
 
     ui.heading("Minecraft")
     if data["games"]:
@@ -89,7 +107,8 @@ def print_report(ui, ctx, data, found, show_info):
 
     findings = ctx.sorted_findings()
     ui.heading("Findings")
-    shown = [f for f in findings if show_info or f.severity != "info"]
+    game_only = data["scope"] == "game"   # there, what is loaded into the game is the whole point
+    shown = [f for f in findings if show_info or f.severity != "info" or (game_only and f.category == "process")]
     if not shown:
         ui.line("  " + ui.c("%s nothing flagged" % ui.sym["clean"], "clean", True))
     for f in shown:
@@ -114,7 +133,7 @@ def print_report(ui, ctx, data, found, show_info):
             ui.line("  " + ui.c("- " + note, "dim"))
 
     word, text = report.VERDICTS[data["verdict"]]
-    colour = {"detected": "detected", "suspicious": "suspicious", "clean": "clean"}[data["verdict"]]
+    colour = {"detected": "detected", "suspicious": "suspicious", "clean": "clean", "nogame": "info"}[data["verdict"]]
     ui.heading("Verdict")
     ui.line("  " + ui.c(word, colour, True) + "  " + text)
     ui.line("  " + ui.c("%(detected)d detected, %(suspicious)d suspicious, %(info)d info" % data["counts"], "dim"))
@@ -136,6 +155,9 @@ def own_console():
 
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if args.gui:
+        from . import gui
+        return gui.main(home=args.home)
     standalone = own_console() and not (args.no_pause or args.json)
     try:
         return _run(args, open_report=standalone)
@@ -148,6 +170,7 @@ def main(argv=None):
 
 
 def _run(args, open_report=False):
+    scope = "game" if args.game else "pc"
     ui = UI(color=False if args.no_color else None, quiet=args.json)
     ui.banner(__version__)
     try:
@@ -173,11 +196,11 @@ def _run(args, open_report=False):
     ctx = Context(sigs, home=args.home, deep=args.deep, recent_hours=args.recent_hours,
                   extra_paths=[os.path.abspath(p) for p in args.path], full_paths=args.full_paths)
     try:
-        system, found, games, seconds = run_scan(ctx, ui)
+        system, found, games, seconds = run_scan(ctx, ui, scope)
     except KeyboardInterrupt:
         print("\nnix-tool: scan interrupted.", file=sys.stderr)
         return 130
-    data = report.build(ctx, system, found, games, seconds)
+    data = report.build(ctx, system, found, games, seconds, scope)
 
     if args.json:
         json.dump(data, sys.stdout, indent=2)
@@ -197,4 +220,4 @@ def _run(args, open_report=False):
         except OSError as exc:
             print("nix-tool: could not save the report: %s" % exc, file=sys.stderr)
     ui.line()
-    return {"detected": 2, "suspicious": 1, "clean": 0}[data["verdict"]]
+    return {"detected": 2, "suspicious": 1, "clean": 0, "nogame": 3}[data["verdict"]]

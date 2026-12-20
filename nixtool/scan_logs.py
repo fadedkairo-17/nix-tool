@@ -109,6 +109,18 @@ def scan(ctx, inst):
                     "%s mentioned in the game log" % client["name"],
                     'a log line contains "%s" (log last written %s)' % (token, when), path,
                     [line[:240]], client=client["name"], location=where)
+        mentioned, example = [], ""
+        for term, pos in ctx.sigs.term_spans(text):
+            line = _line_at(text, pos)
+            if "[CHAT]" in line:
+                continue  # people talk about cheats in chat; that is not a trace
+            if term not in mentioned:
+                mentioned.append(term)
+                example = example or line[:240]
+        if mentioned:
+            ctx.add("suspicious", "log", "Game log mentions cheat features",
+                    "outside of chat, the log mentions: %s (log last written %s)" % (", ".join(sorted(mentioned)), when),
+                    path, [example], location=where)
         if path == latest and ids and os.path.isdir(os.path.join(inst.path, "mods")):
             missing = sorted({i for i in ids if i.lower() not in present and i.lower() not in ctx.sigs.builtin_ids
                               and not i.lower().startswith("generated_")})

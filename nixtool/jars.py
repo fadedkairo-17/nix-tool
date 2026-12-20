@@ -127,13 +127,17 @@ def _hit(info, client, reason):
                                 "severity": client.get("severity", "detected"), "reason": reason})
 
 
+def _is_label_file(low):
+    """Small text files that name a mod's features: language files and top-level settings."""
+    return "/lang/en_" in low or "/" not in low
+
+
 def _deep(zf, zi, info, sigs, strings, where):
     try:
         data = zf.read(zi)
     except Exception:
         return
-    if sigs.deep_re is not None:
-        strings.update(m.group(0).lower().decode() for m in sigs.deep_re.finditer(data))
+    strings.update(sigs.terms_in(data))
     for client, token in sigs.by_strings(data):
         _hit(info, client, 'text "%s" in %s%s' % (token, zi.filename, where))
 
@@ -179,14 +183,14 @@ def _walk(zf, info, sigs, deep, depth, inside):
                     _walk(nested, info, sigs, deep, depth + 1, os.path.basename(name))
             except Exception:
                 pass
-        elif deep and low.endswith(DEEP_TEXT_EXT) and zi.file_size <= 1024 * 1024:
+        elif low.endswith(DEEP_TEXT_EXT) and zi.file_size <= 1024 * 1024 and (deep or _is_label_file(low)):
             _deep(zf, zi, info, sigs, strings, where)
     if depth == 0:
         info.packages = sorted({"/".join(d.split("/")[:2]) if d else DEFAULT_PACKAGE for d in dirs})[:60]
     for client, pkg in sigs.by_packages(dirs):
         _hit(info, client, "package %s%s" % (pkg.replace("/", "."), where))
     _add_unique(info.keywords, sorted(sigs.module_keywords(bases)))
-    _add_unique(info.string_keywords, sorted(s.replace(" ", "") for s in strings))
+    _add_unique(info.string_keywords, sorted(strings))
 
 
 def analyze(path, sigs, deep=False, hash_file=True):
@@ -246,19 +250,21 @@ def report(info, ctx, category, where):
                 "%d cheat-module class names in one jar" % len(kw), [kw_text])
         elif len(kw) == 1 and not info.signature_hits:
             add("info", "One cheat-like class name inside %s" % info.name, "class name: %s" % kw[0])
-        if len(skw) >= 8:
-            add("detected", "Cheat module strings inside %s" % info.name,
-                "%d cheat-module names in class strings (obfuscated client?)" % len(skw),
-                ["strings: " + ", ".join(skw)])
-        elif len(skw) >= 3:
-            add("suspicious", "Cheat-like strings inside %s" % info.name,
-                "%d cheat-module names in class strings" % len(skw), ["strings: " + ", ".join(skw)])
+        if len(skw) >= 6:
+            add("detected", "Cheat features named inside %s" % info.name,
+                "the jar's text mentions %d cheat features" % len(skw), ["mentions: " + ", ".join(skw)])
+        elif skw:
+            add("suspicious", "Cheat terms mentioned inside %s" % info.name,
+                "the jar's text mentions: %s" % ", ".join(skw), ["mentions: " + ", ".join(skw)])
     for client, token in ctx.sigs.by_filename(info.name):
         if not any(h["client"] == client["name"] for h in info.signature_hits):
             sev = "suspicious" if client.get("severity") != "info" else "info"
             add(sev, "File named like %s (%s)" % (client["name"], client.get("kind", "cheat")),
                 'file name contains "%s"; the contents did not match a signature, so check it by hand' % token,
                 client=client["name"])
+    named = ctx.sigs.terms_in(os.path.splitext(info.name)[0])
+    if named:
+        add("suspicious", "File name mentions a cheat: %s" % info.name, "file name contains: %s" % ", ".join(named))
     for severity, title, detail, evidence, client in disguise_findings:
         add(severity, title, detail, evidence, client=client)
     return worst

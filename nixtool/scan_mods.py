@@ -22,6 +22,46 @@ def scan(ctx, inst):
     _scan_versions(ctx, inst, label)
     _scan_leftovers(ctx, inst, label)
     _scan_resourcepacks(ctx, inst, label)
+    _scan_settings_text(ctx, inst, label)
+
+
+TEXT_EXT = (".json", ".json5", ".toml", ".txt", ".cfg", ".conf", ".properties", ".yml", ".yaml", ".ini", ".xml")
+
+
+def _scan_settings_text(ctx, inst, label):
+    """Settings files that mention cheat features (clients store one entry per module)."""
+    seen = 0
+    for sub, depth in (("config", 4), ("", 1)):
+        folder = os.path.join(inst.path, sub) if sub else inst.path
+        base = folder.rstrip("/\\").count(os.sep)
+        for root, dirs, files in os.walk(folder):
+            if root.count(os.sep) - base >= depth - 1:
+                dirs[:] = []
+            for fname in sorted(files):
+                if not fname.lower().endswith(TEXT_EXT):
+                    continue
+                seen += 1
+                if seen > 3000:
+                    return
+                full = os.path.join(root, fname)
+                try:
+                    if os.path.getsize(full) > 2 * 1024 * 1024:
+                        continue
+                    with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                terms = ctx.sigs.terms_in(text)
+                if not terms:
+                    continue
+                first = next(ctx.sigs.term_spans(text), ("", 0))[1]
+                start = text.rfind("\n", 0, first) + 1
+                end = text.find("\n", first)
+                line = text[start: end if end >= 0 else len(text)].strip()[:200]
+                ctx.add("detected" if len(terms) >= 4 else "suspicious", "trace",
+                        "Settings file mentions cheat features: %s" % fname,
+                        "mentions %s" % ", ".join(terms), full, [line],
+                        location="%s %s" % (label, "config folder" if sub else "game folder"))
 
 
 def _scan_mods(ctx, inst, label):

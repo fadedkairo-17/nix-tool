@@ -13,6 +13,7 @@ VERDICTS = {
     "detected": ("DETECTED", "Known cheat signatures were found on this computer."),
     "suspicious": ("REVIEW", "Nothing matched for certain, but some items need a human look."),
     "clean": ("CLEAN", "Nothing matched. This is not proof of innocence: renamed or private cheats can evade any scanner."),
+    "nogame": ("NO GAME RUNNING", "Minecraft was not running, so there was nothing to check. Start the game, join the server, then scan again."),
 }
 
 
@@ -25,14 +26,16 @@ def client_traces(findings):
     return out
 
 
-def build(ctx, system, instances, games, duration):
+def build(ctx, system, instances, games, duration, scope="pc"):
     findings = ctx.sorted_findings()
     counts = {s: sum(1 for f in findings if f.severity == s) for s in ("detected", "suspicious", "info")}
     verdict = "detected" if counts["detected"] else "suspicious" if counts["suspicious"] else "clean"
+    if verdict == "clean" and scope == "game" and not games:
+        verdict = "nogame"
     data = {
         "tool": "Nix Tool", "version": __version__, "signatures": ctx.sigs.version,
         "generated": fmt_time(ctx.now), "generated_epoch": int(ctx.now), "duration_seconds": round(duration, 2),
-        "deep_scan": ctx.deep, "verdict": verdict, "counts": counts, "system": system,
+        "deep_scan": ctx.deep, "scope": scope, "verdict": verdict, "counts": counts, "system": system,
         "games": [{"pid": p.pid, "started": fmt_time(p.start) if p.start else "unknown",
                    "version": p.arg("--version"), "game_dir": ctx.tidy(p.arg("--gameDir") or p.cwd)} for p in games],
         "instances": [{"launcher": i.launcher, "name": i.name, "path": ctx.tidy(i.path), "running": bool(i.running),
@@ -83,6 +86,7 @@ h1{font-weight:300;letter-spacing:.12em;font-size:34px;margin:0}h2{font-weight:6
 .verdict{font-size:15px;border-left:6px solid var(--ok);background:var(--ok-bg)}.verdict b{font-size:22px;letter-spacing:.1em;color:var(--ok);display:block}
 .verdict.detected{border-color:var(--det);background:var(--det-bg)}.verdict.detected b{color:var(--det)}
 .verdict.suspicious{border-color:var(--sus);background:var(--sus-bg)}.verdict.suspicious b{color:var(--sus)}
+.verdict.nogame{border-color:var(--inf);background:var(--inf-bg)}.verdict.nogame b{color:var(--inf)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 24px}.grid div span{color:var(--dim);display:block;font-size:12px}
 .f{border-left:5px solid var(--inf)}.f.detected{border-color:var(--det)}.f.suspicious{border-color:var(--sus)}
 .tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.08em;padding:2px 8px;border-radius:99px;margin-right:8px;background:var(--inf-bg);color:var(--inf)}
@@ -105,7 +109,8 @@ def render_html(data):
              '<div class="card verdict %s"><b>%s</b>%s</div>' % (data["verdict"], word, e(text))]
     cells = [("Generated", data["generated"]), ("Report fingerprint", data["fingerprint"]),
              ("System", sysinfo.get("distro", "")), ("Kernel / release", sysinfo.get("release", "")),
-             ("Booted", fmt_time(sysinfo.get("boot_time"))), ("Scan", "%s, %.1fs" % ("deep" if data["deep_scan"] else "standard", data["duration_seconds"])),
+             ("Booted", fmt_time(sysinfo.get("boot_time"))), ("Scan", "%s, %s, %.1fs" % ("current game only" if data.get("scope") == "game" else "whole PC",
+                                         "deep" if data["deep_scan"] else "standard", data["duration_seconds"])),
              ("Tool / signatures", "%s / %s" % (data["version"], data["signatures"])),
              ("Findings", "%(detected)d detected, %(suspicious)d suspicious, %(info)d info" % data["counts"])]
     parts.append('<div class="card grid">%s</div>' % "".join("<div><span>%s</span>%s</div>" % (e(k), e(str(v))) for k, v in cells))
