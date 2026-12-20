@@ -54,9 +54,14 @@
     {"name": "Health Indicators", "kind": "restricted mod", "severity": "info", "ids": ["healthindicators", "health-indicators"]}
   ],
   "disguises": [
-    {"name": "Fabric Renderer Indigo", "ids": ["fabric-renderer-indigo"], "names": ["fabric-renderer-indigo", "fabric-rendering-indigo", "fabric-render-indigo", "renderer-indigo"], "genuine_packages": ["net/fabricmc"], "normal_parent": "Fabric API"}
+    {"name": "Fabric Renderer Indigo", "ids": ["fabric-renderer-indigo"], "names": ["fabric-renderer-indigo", "fabric-rendering-indigo", "fabric-render-indigo", "renderer-indigo"], "genuine_packages": ["net/fabricmc"], "normal_parent": "Fabric API", "client": "Grim Client"}
   ],
-  "hashes": {},
+  "hashes": {
+    "39c08f5a1549228490a9a907ef4158c899e6e949a4434cf3c5eb305b90f419f2": "Grim Client",
+    "8fc7909ec1b50d8ba81bb760f7c00a200cae8ed749086a7c5537161e164ecd6c": "Grim Client",
+    "94d797ae15e5a00a5211ce5140d817414e8c4f82e8efce5cc40c017244f79a30": "Grim Client",
+    "fbd14793a1ef9e6c20cf0d5f7b266edb26bf6085cbaa608f2ff8e5c5f6641f6b": "Grim Client"
+  },
   "process_tools": [
     {"name": "AutoHotkey", "kind": "macro tool", "severity": "suspicious", "match": ["autohotkey", "autohotkey32", "autohotkey64", "autohotkeyu32", "autohotkeyu64", "autohotkeyux"]},
     {"name": "Auto clicker", "kind": "auto clicker", "severity": "suspicious", "match": ["autoclicker", "auto-clicker", "opautoclicker", "gsautoclicker", "speedautoclicker", "fastclicker", "xclicker", "tinytask", "clickermann"]},

@@ -35,11 +35,21 @@ nix run github:YOUR-USER/nix-tool
 
 ### Windows
 
+Easiest: download **`nix-tool.exe`** and double-click it. It needs no Python, asks for consent, scans, opens the
+report in your browser and waits for Enter before the window closes. From a terminal it behaves like the
+script: `nix-tool.exe --deep`, `nix-tool.exe --help`, and so on.
+
+The exe is not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time; choose
+*More info* then *Run anyway*, or build it yourself:
+
 ```bat
 git clone https://github.com/YOUR-USER/nix-tool.git
 cd nix-tool
-nix-tool.bat
+python -m pip install pyinstaller
+python tools\build_exe.py
 ```
+
+That writes `dist\nix-tool.exe`. With Python installed you can also skip the exe and run `nix-tool.bat`.
 
 Run it as the same user that runs the game, and **keep Minecraft open** while scanning so the live-process
 checks can run. On Windows, an administrator terminal additionally unlocks the Prefetch check.
@@ -79,15 +89,18 @@ per client:
 
 Paths are shortened to `~` so the report does not show the account name; use `--full-paths` for full paths.
 
-### About "Fabric Renderer Indigo"
+### About "Fabric Renderer Indigo" and Grim Client
 
-`fabric-renderer-indigo` is a real, harmless module that ships **inside Fabric API**. Because nearly every Fabric
-player has it, cheat loaders borrow the name. Nix Tool therefore treats it three ways:
+`fabric-renderer-indigo` is a real, harmless module that ships **inside Fabric API**, so nearly every Fabric
+player has it. Grim Client hides behind that name, so Nix Tool treats it three ways:
 
-- bundled inside Fabric API (or another mod): listed as **INFO**, normal;
-- a loose jar that really is the module: **SUSPICIOUS**, compare its sha256 with the official release;
 - a jar *named* like it (for example `fabric-rendering-indigo-v2.jar`) whose mod id or classes are something
-  else: **DETECTED** as an impersonation.
+  else, or a jar that declares its mod id but carries foreign classes: **DETECTED as Grim Client**;
+- a loose jar that really is the module: **SUSPICIOUS**, compare its sha256 with the official release;
+- bundled inside Fabric API (or another mod): listed as **INFO**, normal, and never called Grim Client.
+
+Known Grim loader files are also matched by sha256, so renaming one does not hide it. The link between a
+disguise and a client is the `"client"` field of the `disguises` entry in `signatures.json`.
 
 ## Results
 
@@ -135,8 +148,9 @@ entry looks like this:
 - `strings` - text searched inside class files with `--deep`. `config_dirs` - folders the client leaves behind.
 - `"hashes": {"<sha256>": "Client name"}` at the top level flags an exact file.
 
-The Prestige, Grim and Volt entries currently match on **names, mod ids and leftover folders only**. If you have a
-sample, add its real Java package or sha256 to make the match certain.
+The Prestige and Volt entries currently match on **names, mod ids and leftover folders only**; Grim Client is
+additionally matched by its Fabric Renderer Indigo disguise and four known file hashes. If you have a sample
+of any of them, add its real Java package or sha256 to make the match certain.
 
 ## Limits and fair use
 
@@ -151,6 +165,9 @@ sample, add its real Java package or sha256 to make the match certain.
 ```sh
 python3 -m unittest discover -s tests
 ```
+
+`python tools/make_icon.py` redraws `assets/logo.ico` (pure standard library, no Pillow), and
+`python tools/build_exe.py` builds the Windows exe.
 
 ## Licence and credits
 

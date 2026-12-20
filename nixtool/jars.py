@@ -228,12 +228,14 @@ def report(info, ctx, category, where):
         if worst is None or order[severity] < order[worst]:
             worst = severity
 
+    disguise_findings = _check_disguises(info, ctx.sigs)   # may add signature hits, so do it first
     kw, skw = info.keywords, info.string_keywords
     kw_text = "cheat-module class names: " + ", ".join(kw) if kw else ""
     skw_text = "cheat-module strings: " + ", ".join(skw) if skw else ""
     for hit in info.signature_hits:
         add(hit["severity"], "%s (%s)" % (hit["client"], hit["kind"]),
-            "matched %s" % hit["reason"], [kw_text, skw_text], client=hit["client"])
+            hit["reason"] if hit["reason"].startswith("disguised") else "matched %s" % hit["reason"],
+            [kw_text, skw_text], client=hit["client"])
     flagged = any(h["severity"] != "info" for h in info.signature_hits)
     if not flagged:
         if len(kw) >= 5:
@@ -257,44 +259,52 @@ def report(info, ctx, category, where):
             add(sev, "File named like %s (%s)" % (client["name"], client.get("kind", "cheat")),
                 'file name contains "%s"; the contents did not match a signature, so check it by hand' % token,
                 client=client["name"])
-    _report_disguises(info, ctx, add)
+    for severity, title, detail, evidence, client in disguise_findings:
+        add(severity, title, detail, evidence, client=client)
     return worst
 
 
-def _report_disguises(info, ctx, add):
-    """Mods that are normal when bundled but are a known disguise as a loose jar."""
+def _check_disguises(info, sigs):
+    """Mods that are normal when bundled (e.g. inside Fabric API) but are a known disguise as a loose jar.
+
+    A jar that only pretends to be the mod becomes a signature hit for the client known to use that
+    disguise (the "client" field of the disguise entry). Everything else is returned as plain findings."""
+    out = []
     low_name = info.name.lower()
-    for d in ctx.sigs.disguises:
+    for d in sigs.disguises:
         ids = [i.lower() for i in d.get("ids", [])]
         genuine = [g.strip("/").lower() for g in d.get("genuine_packages", [])]
         parent = d.get("normal_parent", "its parent mod")
+        owner = sigs.client(d.get("client"))
         own = [i for i in info.mod_ids if i.lower() in ids]
         nested = [i for i in info.nested_ids if i.lower() in ids]
         named = any(n.lower() in low_name for n in d.get("names", []))
-        if own:
-            foreign = [p for p in info.packages if not any(p == g or p.startswith(g + "/") or g.startswith(p + "/")
-                                                           for g in genuine)]
-            if foreign:
-                add("detected", "Jar disguised as %s" % d["name"],
-                    'declares mod id "%s" but contains classes that are not part of the real mod' % own[0],
-                    ["unexpected packages: " + ", ".join(p.replace("/", ".") for p in foreign[:8])], client=d["name"])
-            else:
-                add("suspicious", "%s as a separate jar" % d["name"],
-                    "this mod normally ships inside %s, not as its own file; loose copies are a common "
-                    "disguise, so compare the sha256 with the official release" % parent, client=d["name"])
+        foreign = [p for p in info.packages if not any(p == g or p.startswith(g + "/") or g.startswith(p + "/")
+                                                       for g in genuine)]
+        places = ", ".join(p.replace("/", ".") for p in foreign[:8])
+        reason = ""
+        if own and foreign:
+            reason = ('disguised as %s: it declares mod id "%s" but contains classes that are not part of '
+                      "the real mod (%s)" % (d["name"], own[0], places))
+        elif named and not own and info.class_count and foreign:
+            reason = ('disguised as %s: the file is named after it, but it declares mod id "%s" and its %d '
+                      "classes are in %s" % (d["name"], ", ".join(info.mod_ids) or "none", info.class_count, places))
+        if reason and owner:
+            _hit(info, dict(owner, severity="detected"), reason)
+        elif reason:
+            out.append(("detected", "Jar disguised as %s" % d["name"], reason, [], d["name"]))
+        elif own:
+            out.append(("suspicious", "%s as a separate jar" % d["name"],
+                        "this mod normally ships inside %s, not as its own file; loose copies are a common disguise%s, "
+                        "so compare the sha256 with the official release"
+                        % (parent, " (used by %s)" % owner["name"] if owner else ""), [], d["name"]))
         elif named:
-            said = ", ".join(info.mod_ids) or "no mod metadata"
-            foreign = [p for p in info.packages if not any(p == g or p.startswith(g + "/") or g.startswith(p + "/")
-                                                           for g in genuine)]
-            if info.class_count and foreign:
-                add("detected", "Jar impersonating %s" % d["name"],
-                    'the file is named after this mod, but it declares mod id "%s" and its %d classes are not '
-                    "the real mod's code" % (said, info.class_count),
-                    ["its classes live in: " + ", ".join(p.replace("/", ".") for p in foreign[:8])], client=d["name"])
-            else:
-                add("suspicious", "File named like %s" % d["name"],
-                    "the file name imitates this mod but its metadata says: %s" % said, client=d["name"])
+            out.append(("suspicious", "File named like %s" % d["name"],
+                        "the file name imitates this mod%s but its metadata says: %s"
+                        % (", a disguise used by %s," % owner["name"] if owner else "",
+                           ", ".join(info.mod_ids) or "no mod metadata"), [], owner["name"] if owner else d["name"]))
         elif nested:
-            add("info", "%s found (bundled)" % d["name"],
-                "bundled inside this jar as %s; that is normal for %s"
-                % (info.nested_in.get(nested[0]) or "a nested jar", parent), client=d["name"])
+            out.append(("info", "%s found (bundled)" % d["name"],
+                        "bundled inside this jar as %s; that is normal for %s"
+                        % (info.nested_in.get(nested[0]) or "a nested jar", parent), [], ""))
+    return out

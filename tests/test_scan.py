@@ -163,22 +163,34 @@ class RequestedClientTests(FakeHome):
                                                        "dev/hidden/client/Loader.class": b"x"})
         self.mod("fabric-rendering-indigo.jar", {"fabric.mod.json": fabric("somethingelse"), "q/w.class": b"x"})
         self.scan_folders()
-        fake = self.find("Jar disguised as Fabric Renderer Indigo")[0]
-        self.assertEqual(fake.severity, "detected")
-        self.assertIn("dev.hidden", " ".join(fake.evidence))
-        imp = self.find("Jar impersonating Fabric Renderer Indigo")[0]
-        self.assertEqual((imp.severity, imp.client), ("detected", "Fabric Renderer Indigo"))
-        self.assertIn('"somethingelse"', imp.detail)
+        grim = [f for f in self.ctx.findings if f.client == "Grim Client"]
+        self.assertEqual([f.severity for f in grim], ["detected", "detected"])
+        self.assertEqual({f.title for f in grim}, {"Grim Client (ghost client)"})
+        details = " ".join(f.detail for f in grim)
+        self.assertIn("disguised as Fabric Renderer Indigo", details)
+        self.assertIn("dev.hidden", details)
+        self.assertIn('"somethingelse"', details)
 
-    def test_default_package_loader_stub(self):
+    def test_default_package_loader_stub_is_grim(self):
         self.mod("fabric-rendering-indigo-v2.jar", {"fabric.mod.json": fabric("fix"), "a.class": b"x", "b.class": b"x"})
         self.mod("resources-only-renderer-indigo.jar", {"fabric.mod.json": fabric("pack"), "assets/x.png": b"x"})
         self.scan_folders()
-        imp = self.find("Jar impersonating Fabric Renderer Indigo")[0]
-        self.assertEqual(imp.severity, "detected")
-        self.assertIn("(default package)", " ".join(imp.evidence))
+        grim = [f for f in self.ctx.findings if f.client == "Grim Client" and f.severity == "detected"]
+        self.assertEqual(len(grim), 1)
+        self.assertTrue(grim[0].path.endswith("fabric-rendering-indigo-v2.jar"))
+        self.assertIn("(default package)", grim[0].detail)
+        self.assertIn("mods folder", grim[0].location)
         self.assertTrue(self.find("every class in the default package"))
-        self.assertEqual([f.severity for f in self.find("File named like Fabric Renderer Indigo")], ["suspicious"])
+        named = self.find("File named like Fabric Renderer Indigo")
+        self.assertEqual([(f.severity, f.client) for f in named], [("suspicious", "Grim Client")])
+
+    def test_real_indigo_is_never_called_grim(self):
+        indigo = jar_bytes({"fabric.mod.json": fabric("fabric-renderer-indigo"),
+                            "net/fabricmc/fabric/impl/client/indigo/Indigo.class": b"x"})
+        self.mod("fabric-api-0.92.0.jar", {"fabric.mod.json": fabric("fabric-api"),
+                                             "META-INF/jars/fabric-renderer-indigo-1.5.0.jar": indigo})
+        self.scan_folders()
+        self.assertFalse([f for f in self.ctx.findings if f.client == "Grim Client"])
 
 
 class LogAndTraceTests(FakeHome):

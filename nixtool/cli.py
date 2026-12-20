@@ -33,6 +33,7 @@ def parse_args(argv):
     ap.add_argument("--full-paths", action="store_true", help="show full paths instead of shortening the home folder to ~")
     ap.add_argument("--show-info", action="store_true", help="list every INFO item in the terminal (they are always in the report file)")
     ap.add_argument("--no-color", action="store_true", help="plain output without colours")
+    ap.add_argument("--no-pause", action="store_true", help="(Windows exe) do not wait for Enter before the window closes")
     ap.add_argument("--signatures", metavar="FILE", help="use another signatures.json")
     ap.add_argument("--home", metavar="DIR", help=argparse.SUPPRESS)
     ap.add_argument("--version", action="version", version="nix-tool %s" % __version__)
@@ -120,8 +121,33 @@ def print_report(ui, ctx, data, found, show_info):
     ui.line("  " + ui.c("report fingerprint: %s" % data["fingerprint"], "dim"))
 
 
+def own_console():
+    """True when the Windows exe was double-clicked: its console window closes as soon as we exit."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return False
+    try:
+        import ctypes
+        pids = (ctypes.c_uint32 * 8)()
+        # a double-clicked one-file exe has two processes on the console: the unpacker and the tool
+        return 0 < ctypes.windll.kernel32.GetConsoleProcessList(pids, 8) <= 2
+    except Exception:
+        return False
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    standalone = own_console() and not (args.no_pause or args.json)
+    try:
+        return _run(args, open_report=standalone)
+    finally:
+        if standalone:
+            try:
+                input("\nPress Enter to close this window...")
+            except (EOFError, KeyboardInterrupt):
+                pass
+
+
+def _run(args, open_report=False):
     ui = UI(color=False if args.no_color else None, quiet=args.json)
     ui.banner(__version__)
     try:
@@ -163,6 +189,11 @@ def main(argv=None):
             html_path, json_path = report.save(data, args.out)
             ui.line("  " + ui.c("report saved: ", "dim") + html_path)
             ui.line("  " + ui.c("              ", "dim") + json_path)
+            if open_report:
+                try:
+                    os.startfile(os.path.abspath(html_path))  # show the report in the default browser
+                except (OSError, AttributeError):
+                    pass
         except OSError as exc:
             print("nix-tool: could not save the report: %s" % exc, file=sys.stderr)
     ui.line()

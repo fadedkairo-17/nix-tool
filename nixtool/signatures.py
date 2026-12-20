@@ -104,6 +104,9 @@ class Signatures:
         """by_name plus short names (e.g. "volt") that are only trusted for file names."""
         return self._by_regex(self._fname_re, self._fnames, text)
 
+    def client(self, name):
+        return self._by_client_name.get(name or "")
+
     def by_hash(self, sha256):
         name = self._hashes.get((sha256 or "").lower())
         if not name:
