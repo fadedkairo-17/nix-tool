@@ -167,8 +167,15 @@ entry looks like this:
 - `"hashes": {"<sha256>": "Client name"}` at the top level flags an exact file.
 - `"cheat_terms": ["trigger bot", "mace aura", ...]` at the top level is the list of feature names searched for
   everywhere. Write each with spaces; every spelling (`TriggerBot`, `trigger_bot`, `trigger-bot`) then matches.
+- `"cheat_words": {"macro": ["block", ...]}` lists single words matched anywhere, even inside longer names
+  (`AnchorMacro`, `macro_delay`), except before the listed harmless endings (`macroblock`). Because such words
+  are common, one on its own inside an ordinary mod jar is only INFO; in file names, settings files, logs and
+  program names it is SUSPICIOUS.
+- A `disguises` entry with `"standalone": true` (used for Krypton) describes a real mod that cheats borrow the
+  name of: the genuine jar stays clean, a jar with that name or mod id but other code is reported as the client.
 
-The Prestige and Volt entries currently match on **names, mod ids and leftover folders only**; Grim Client is
+The Prestige, Volt, Doomsday and Krypton Client entries currently match on **names, mod ids and leftover
+folders only** (Krypton Client also by impersonating the real Krypton optimisation mod); Grim Client is
 additionally matched by its Fabric Renderer Indigo disguise and four known file hashes. If you have a sample
 of any of them, add its real Java package or sha256 to make the match certain.
 

@@ -227,6 +227,55 @@ class CheatTermTests(FakeHome):
         self.assertTrue(self.find("File name mentions a cheat: auto-crystal-1.0.jar"))
 
 
+class KryptonDoomsdayMacroTests(FakeHome):
+    def test_real_krypton_mod_is_clean_but_fakes_are_krypton_client(self):
+        self.mod("krypton-0.3.1.jar", {"fabric.mod.json": fabric("krypton", "Krypton"),
+                                       "me/steinborn/krypton/mod/shared/KryptonSharedInitializer.class": b"x"})
+        self.scan_folders()
+        self.assertEqual(self.ctx.findings, [])
+        self.mod("krypton-0.3.2.jar", {"fabric.mod.json": fabric("krypton", "Krypton"), "skid/krypton/Main.class": b"x"})
+        self.mod("Krypton-Client.jar", {"fabric.mod.json": fabric("renderfix"), "a/b/C.class": b"x"})
+        os.makedirs(os.path.join(self.mc, ".krypton"))
+        self.scan_folders()
+        hits = [f for f in self.ctx.findings if f.client == "Krypton Client"]
+        self.assertEqual(sorted(os.path.basename(f.path) for f in hits if f.severity == "detected"),
+                         ["Krypton-Client.jar", "krypton-0.3.2.jar"])
+        self.assertTrue([f for f in hits if "settings left behind" in f.title])
+        self.assertFalse([f for f in self.ctx.findings if f.path.endswith("krypton-0.3.1.jar")])
+
+    def test_doomsday_traces(self):
+        self.mod("doomsday.jar", {"fabric.mod.json": fabric("perf"), "x/y/Z.class": b"x"})
+        self.mod("lib.jar", {"fabric.mod.json": fabric("doomsday"), "q/w/E.class": b"x"})
+        os.makedirs(os.path.join(self.mc, "versions", "Doomsday-1.21"))
+        dl = os.path.join(self.home, "Downloads")
+        os.makedirs(dl)
+        with open(os.path.join(dl, "DoomsdayClient.exe"), "wb") as fh:
+            fh.write(b"MZ")
+        found = self.scan_folders()
+        scan_traces.scan(self.ctx, skip_roots=[i.path for i in found])
+        places = sorted(f.location for f in report.client_traces(self.ctx.findings)["Doomsday"])
+        self.assertEqual(len(places), 4)
+        self.assertTrue(any("Downloads" in p for p in places) and any("versions folder" in p for p in places))
+        self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("lib.jar") and f.client], ["detected"])
+
+    def test_macro_word(self):
+        found = self.sigs.terms_in("AnchorMacro, crystal_macro, MACROS on, macroDelay=3, a macroblock, macroeconomics")
+        self.assertEqual(found, ["anchor macro", "macro"])
+        self.assertEqual(self.sigs.terms_in("video macroblock size"), [])
+        self.assertEqual(sorted(self.sigs.module_keywords(["totemmacro", "sodiumoptions"])), ["macro"])
+        os.makedirs(os.path.join(self.mc, "config"))
+        with open(os.path.join(self.mc, "config", "keys.json"), "w") as fh:
+            fh.write('{"pearlMacroKey": 86}')
+        self.mod("chat-tools.jar", {"fabric.mod.json": fabric("chattools"), "c/t/A.class": b"x",
+                                     "assets/chattools/lang/en_us.json": '{"k": "Text macros"}'})
+        self.mod("pvp.jar", {"fabric.mod.json": fabric("pvp"), "p/v/B.class": b"x",
+                             "assets/pvp/lang/en_us.json": '{"k": "Anchor Macro", "j": "Macro delay"}'})
+        self.scan_folders()
+        self.assertIn("macro", self.find("Settings file mentions cheat features: keys.json")[0].detail)
+        self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("chat-tools.jar")], ["info"])
+        self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("pvp.jar")], ["suspicious"])
+
+
 class LogAndTraceTests(FakeHome):
     def test_log_loaded_mods_and_chat_is_ignored(self):
         self.mod("sodium.jar", {"fabric.mod.json": fabric("sodium"), "s/S.class": b"x"})

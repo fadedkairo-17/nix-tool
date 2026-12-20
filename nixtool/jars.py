@@ -253,9 +253,12 @@ def report(info, ctx, category, where):
         if len(skw) >= 6:
             add("detected", "Cheat features named inside %s" % info.name,
                 "the jar's text mentions %d cheat features" % len(skw), ["mentions: " + ", ".join(skw)])
-        elif skw:
+        elif [s for s in skw if s not in ctx.sigs.weak_terms]:
             add("suspicious", "Cheat terms mentioned inside %s" % info.name,
                 "the jar's text mentions: %s" % ", ".join(skw), ["mentions: " + ", ".join(skw)])
+        elif skw:   # only a common word such as "macro": worth listing, not worth accusing a mod over
+            add("info", 'The word "%s" appears inside %s' % (skw[0], info.name),
+                "many ordinary mods use this word; check it only if the mod is unfamiliar")
     for client, token in ctx.sigs.by_filename(info.name):
         if not any(h["client"] == client["name"] for h in info.signature_hits):
             sev = "suspicious" if client.get("severity") != "info" else "info"
@@ -299,6 +302,8 @@ def _check_disguises(info, sigs):
             _hit(info, dict(owner, severity="detected"), reason)
         elif reason:
             out.append(("detected", "Jar disguised as %s" % d["name"], reason, [], d["name"]))
+        elif d.get("standalone"):
+            continue   # this mod is normally its own jar, and this copy is the real thing or unrelated
         elif own:
             out.append(("suspicious", "%s as a separate jar" % d["name"],
                         "this mod normally ships inside %s, not as its own file; loose copies are a common disguise%s, "

@@ -26,7 +26,8 @@
     {"name": "Argon", "kind": "ghost client", "severity": "detected", "packages": ["dev/lvstrng/argon"], "names": ["argon-client"]},
     {"name": "Raven B+", "kind": "ghost client", "severity": "suspicious", "packages": ["keystrokesmod/client/module"], "names": ["ravenbplus", "raven-bplus", "raven-b"]},
     {"name": "Vape", "kind": "ghost client", "severity": "detected", "names": ["vape_v4", "vapev4", "vape-v4", "vapelite", "vape-lite", "vape_lite"]},
-    {"name": "Doomsday", "kind": "ghost client", "severity": "detected", "names": ["doomsdayclient", "doomsday-client"]},
+    {"name": "Doomsday", "kind": "ghost client", "severity": "detected", "ids": ["doomsday", "doomsdayclient", "doomsday-client"], "names": ["doomsdayclient", "doomsday-client", "doomsday_client"], "loose_names": ["doomsday"], "strings": ["doomsdayclient", "doomsday client"], "config_dirs": ["doomsday", "doomsdayclient", "doomsday-client", ".doomsday"]},
+    {"name": "Krypton Client", "kind": "ghost client", "severity": "detected", "ids": ["kryptonclient", "krypton-client"], "names": ["kryptonclient", "krypton-client", "krypton_client"], "strings": ["kryptonclient", "krypton client"], "config_dirs": ["kryptonclient", "krypton-client", ".krypton"]},
     {"name": "Novoline", "kind": "cheat client", "severity": "detected", "names": ["novoline"]},
     {"name": "Rise", "kind": "cheat client", "severity": "detected", "names": ["riseclient", "rise-client"]},
     {"name": "Tenacity", "kind": "cheat client", "severity": "detected", "names": ["tenacity"]},
@@ -54,7 +55,8 @@
     {"name": "Health Indicators", "kind": "restricted mod", "severity": "info", "ids": ["healthindicators", "health-indicators"]}
   ],
   "disguises": [
-    {"name": "Fabric Renderer Indigo", "ids": ["fabric-renderer-indigo"], "names": ["fabric-renderer-indigo", "fabric-rendering-indigo", "fabric-render-indigo", "renderer-indigo"], "genuine_packages": ["net/fabricmc"], "normal_parent": "Fabric API", "client": "Grim Client"}
+    {"name": "Fabric Renderer Indigo", "ids": ["fabric-renderer-indigo"], "names": ["fabric-renderer-indigo", "fabric-rendering-indigo", "fabric-render-indigo", "renderer-indigo"], "genuine_packages": ["net/fabricmc"], "normal_parent": "Fabric API", "client": "Grim Client"},
+    {"name": "Krypton (the optimisation mod)", "ids": ["krypton"], "names": ["krypton"], "genuine_packages": ["me/steinborn"], "standalone": true, "client": "Krypton Client"}
   ],
   "hashes": {
     "39c08f5a1549228490a9a907ef4158c899e6e949a4434cf3c5eb305b90f419f2": "Grim Client",
@@ -80,6 +82,7 @@
     "deep": ["killaura", "kill aura", "aimassist", "aim assist", "triggerbot", "trigger bot", "crystalaura", "crystal aura", "autocrystal", "auto crystal", "autototem", "auto totem", "antiknockback", "cheststealer", "chest stealer", "selfdestruct", "self destruct", "playeresp", "storageesp", "bunnyhop", "tpaura", "autoclicker", "auto clicker", "hitboxes", "scaffoldwalk", "anchormacro", "anchor macro", "wallhack"]
   },
   "cheat_terms": ["trigger bot", "kill aura", "mace aura", "auto mace", "mace swap", "crystal aura", "auto crystal", "auto hit crystal", "auto cart", "cart aura", "auto anchor", "anchor macro", "anchor aura", "auto totem", "auto inventory totem", "hover totem", "auto double hand", "aim assist", "aim bot", "silent aim", "auto clicker", "auto pot", "auto pearl", "auto shield break", "shield breaker", "shield disabler", "auto wtap", "auto w tap", "jump reset", "sprint reset", "fake lag", "self destruct", "anti knockback", "no knockback", "player esp", "storage esp", "chest esp", "item esp", "bunny hop", "speed hack", "fly hack", "wall hack", "tp aura", "multi aura", "infinite aura", "auto soup", "chest stealer", "auto armor", "auto xp", "fast xp", "auto dtap", "auto elytra swap", "elytra swap", "auto gap", "auto sword", "auto shield", "scaffold walk", "nuker"],
+  "cheat_words": {"macro": ["block", "economic", "scopic", "molecul", "nutrient", "instruction"]},
   "trace_keywords": ["autoclicker", "auto-clicker", "killaura", "hackedclient", "hacked-client", "ghostclient", "ghost-client", "cheatclient", "cheat-client", "aimassist", "triggerbot", "selfdestruct"],
   "agent_allow": ["authlib-injector", "lunar", "badlion", "feather", "modrinth", "theseus", "prism", "multimc", "jmxremote"],
   "preload_allow": ["libgamemode", "gamemodeauto", "mangohud", "gameoverlayrenderer", "obs_glcapture", "obs-vkcapture", "libobs", "libstrangle", "libjemalloc", "libmimalloc", "libtcmalloc", "vkbasalt", "libextest"],

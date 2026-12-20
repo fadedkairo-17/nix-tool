@@ -91,6 +91,8 @@ def scan(ctx, inst):
                         'the log lists mod id "%s" as loaded (log last written %s)' % (mod_id, when), path,
                         client=client["name"], location=where)
             for d in ctx.sigs.disguises:
+                if d.get("standalone"):
+                    continue
                 if mod_id.lower() in [i.lower() for i in d.get("ids", [])]:
                     ctx.add("info", "log", "%s was loaded by the game" % d["name"],
                             "listed in the log's loaded mods; normal when it comes from %s"

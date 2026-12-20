@@ -81,13 +81,20 @@ class Signatures:
                 parts.append(re.escape(first) + r"[\s_\-]?(?:" + "|".join(alts) + ")")
             if [] in rests:                      # a single word such as "nuker" must stand alone
                 parts.append(r"(?<![a-z])" + re.escape(first) + r"(?![a-z])")
+        # Single words matched anywhere, even inside longer names ("AnchorMacro", "macro_delay"),
+        # except when followed by one of the listed harmless continuations ("macroblock").
+        self.weak_terms = {w.lower() for w in raw.get("cheat_words", {})}   # too common to accuse a mod on their own
+        for word, harmless in raw.get("cheat_words", {}).items():
+            word = word.lower()
+            self._terms[word] = word
+            parts.append(re.escape(word) + ("(?!%s)" % "|".join(re.escape(h.lower()) for h in harmless) if harmless else ""))
         self._compact_terms = sorted(self._terms)
         self._compact_terms_bytes = [k.encode() for k in self._compact_terms]
         self.term_re = re.compile("|".join(parts)) if parts else None
         self.term_re_bytes = re.compile("|".join(parts).encode()) if parts else None
 
         kw = raw.get("module_keywords", {})
-        contains = sorted({k.lower() for k in kw.get("contains", [])} | {k for k in self._terms if len(k) > 5},
+        contains = sorted({k.lower() for k in kw.get("contains", [])} | {k for k in self._terms if len(k) >= 5},
                           key=len, reverse=True)
         self._kw_contains = re.compile("|".join(re.escape(k) for k in contains)) if contains else None
         self._kw_exact = {k.lower() for k in kw.get("exact", [])}
