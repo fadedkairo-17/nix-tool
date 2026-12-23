@@ -92,7 +92,7 @@ checks can run. On Windows, an administrator terminal additionally unlocks the P
 | Cheat terms | Anything that mentions cheat features such as *trigger bot*, *mace aura*, *auto crystal*, *auto cart*, *anchor macro*, *auto totem* or *aim assist* (spelled with or without spaces, dashes or underscores) in class names, language files, settings files, game logs outside of chat, file names and program names |
 | Useless obfuscation | Mods whose code was scrambled on purpose: meaningless names (`a`, `lIIl`, `aaaaaea`), encrypted text, obfuscator marks, archive tricks that break inspection tools. Bundled libraries, Minecraft itself and OptiFine are not counted |
 | Hidden loaders | Small obfuscated jars that decrypt data and turn it into running code, found by what they do rather than by name |
-| Fake identities | Jars that claim to be one of 78 popular mods (Sodium, FerriteCore, ...) without containing that mod's code, when they also hide code or show cheat features |
+| Fake identities | Jars that claim to be one of 79 popular mods (Sodium, FerriteCore, ...) without containing that mod's code, when they also hide code or show cheat features |
 | Risky abilities | Hiding windows from screen sharing, fake mouse/keyboard input, global key hooks, injecting into other Java programs (every mod with `--deep`; scrambled or fake mods always) |
 | Program history (Windows) | Programs this user started, even if the file was deleted since; only matches are reported. Flagged files also show where they were downloaded from |
 | Disguised mods | Jars that pretend to be a Fabric API module, e.g. a loose `fabric-rendering-indigo` jar (see below) |
