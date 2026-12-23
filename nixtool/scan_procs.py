@@ -127,8 +127,8 @@ def _scan_game(ctx, p):
             ctx.add("suspicious", "process", "The game has a jar open that was deleted from disk",
                     "the file was removed after the game loaded it", real, location=where)
             if jars.is_zip(fd_path):  # still readable through /proc while the game holds it open
-                info = jars.analyze(fd_path, ctx.sigs, ctx.deep)
-                info.path, info.name = real, os.path.basename(real)
+                info = jars.analyze(fd_path, ctx.sigs, ctx.deep, name=os.path.basename(real))
+                info.path = real
                 jars.report(info, ctx, "process", where + " deleted jar")
         elif _under_risky(real, ctx) or real.startswith(("/tmp/", "/dev/shm/", "/var/tmp/")):
             ctx.add("suspicious" if not real.startswith("/tmp/") else "info", "process",

@@ -27,14 +27,14 @@ SEVERITY = {"detected": ("#ff8496", "#3a1622"), "suspicious": ("#ffcf70", "#3529
 
 CARDS = [
     {"scope": "game", "title": "Scan current game", "button": "Scan game", "time": "takes a few seconds",
-     "text": "Checks the Minecraft that is running right now for injected and loaded clients.",
+     "text": "Checks the Minecraft that is running right now for injected, hidden and loaded clients.",
      "points": ["Java agents and injected DLLs", "Mods the game has loaded", "The current game log"]},
-    {"scope": "pc", "title": "Scan whole PC", "button": "Scan PC", "time": "takes about half a minute",
+    {"scope": "pc", "title": "Scan whole PC", "button": "Scan PC", "time": "takes under a minute",
      "text": "Checks every launcher and game folder, plus leftovers a cheat leaves behind.",
-     "points": ["All mods, versions, settings and logs", "Downloads, Desktop and temp files", "Recycle bin and recent files"]},
+     "points": ["All mods, fake or scrambled jars, logs", "Downloads, Desktop and temp files", "Recycle bin and recently run programs"]},
 ]
 CONSENT = ("Read-only: nothing is changed, deleted or uploaded. Starting a scan means you agree to Nix Tool reading "
-           "running programs, your Minecraft folders, and file names in Downloads, Desktop and the recycle bin.")
+           "running and recently started programs, your Minecraft folders, and file names in Downloads, Desktop and the recycle bin.")
 
 
 def _hex(rgb):

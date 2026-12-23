@@ -1,6 +1,7 @@
 """Shared types used by every scanner."""
 import os
 import platform
+import re
 import time
 from dataclasses import asdict, dataclass, field
 
@@ -25,7 +26,10 @@ class Finding:
 def fmt_time(ts):
     if not ts:
         return "unknown"
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+    except (OSError, OverflowError, ValueError):   # damaged or forged timestamps
+        return "unknown"
 
 
 def fmt_ago(seconds):
@@ -37,6 +41,20 @@ def fmt_ago(seconds):
     if seconds < 172800:
         return "%.1fh" % (seconds / 3600.0)
     return "%dd" % (seconds // 86400)
+
+
+def download_origin(path):
+    """Where Windows says a file was downloaded from (its Zone.Identifier note), without query strings."""
+    try:
+        with open(str(path) + ":Zone.Identifier", "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read(8192)
+    except (OSError, ValueError):
+        return ""
+    for key in ("HostUrl", "ReferrerUrl"):
+        m = re.search(r"^%s=(https?://[^\s?#]+)" % key, text, re.M)
+        if m:
+            return m.group(1)[:200]
+    return ""
 
 
 class Context:
@@ -77,15 +95,29 @@ class Context:
         return text
 
     def add(self, severity, category, title, detail="", path="", evidence=(), client="", location=""):
+        raw_path = path
         path = self.tidy(path) if path else ""
         key = (severity, category, title, path, detail)
         if key in self._seen:
             return None
         self._seen.add(key)
+        evidence = list(evidence)
+        if severity != "info" and self.is_windows and path:
+            origin = download_origin(raw_path)
+            if origin:
+                evidence.append("downloaded from " + origin)
         finding = Finding(severity, category, title, self.tidy(detail), path,
                           [self.tidy(e) for e in evidence if e], client, location)
         self.findings.append(finding)
         return finding
+
+    def guard(self, what, fn, *args, default=None, **kwargs):
+        """Run one check. If it crashes (damaged or booby-trapped file), say so and carry on."""
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            self.note("CHECK FAILED: %s stopped early (%s: %s). Look at it by hand." % (what, type(exc).__name__, str(exc)[:160]))
+            return default
 
     def note(self, text):
         text = self.tidy(text)

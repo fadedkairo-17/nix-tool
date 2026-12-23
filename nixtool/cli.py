@@ -15,6 +15,7 @@ It will look at:
   - running programs (and the details of the Minecraft Java process)
   - Minecraft game folders: mods, versions, logs, resource packs, settings
   - file names in Downloads, Desktop, your home folder, temp and the trash / recycle bin
+  - on Windows, the list of programs you recently started (only matches are reported)
 
 It only reads. It changes nothing, uploads nothing and contains no network code.
 Results are printed here and saved as a report file on this computer.
@@ -64,20 +65,20 @@ def run_scan(ctx, ui=None, scope="pc", progress=None):
     step(0)
     system = sysinfo.gather(ctx)
     step(1)
-    games = scan_procs.scan(ctx, procs.list_processes(ctx))
+    games = ctx.guard("running programs", lambda: scan_procs.scan(ctx, procs.list_processes(ctx)), default=[])
     step(2)
     found = instances.discover(ctx, games)
     if not full:
         found = [inst for inst in found if inst.running]
     step(3)
     for inst in found:
-        scan_mods.scan(ctx, inst)
+        ctx.guard("mods of %s" % inst.path, scan_mods.scan, ctx, inst)
     step(4)
     for inst in found:
-        scan_logs.scan(ctx, inst)
+        ctx.guard("logs of %s" % inst.path, scan_logs.scan, ctx, inst)
     if full:
         step(5)
-        scan_traces.scan(ctx, skip_roots=[i.path for i in found])
+        ctx.guard("leftover traces", scan_traces.scan, ctx, skip_roots=[i.path for i in found])
         if not found:
             ctx.note("No Minecraft game folders were found. Use --path DIR if the game lives somewhere unusual.")
     elif games and not found:

@@ -198,6 +198,7 @@ class CheatTermTests(FakeHome):
         found = self.sigs.terms_in("TriggerBot mace_aura AUTO-CRYSTAL autoCart Auto Totem snuker nuker")
         self.assertEqual(found, ["auto cart", "auto crystal", "auto totem", "mace aura", "nuker", "trigger bot"])
         self.assertEqual(self.sigs.terms_in(b"enableTriggerBotModule"), ["trigger bot"])
+        self.assertEqual(self.sigs.terms_in("[AntiCheatClient] Anti-cheat client not available"), [])
         self.assertEqual(self.sigs.terms_in("sodium options, crystal clear water, shopping cart"), [])
 
     def test_terms_in_settings_logs_lang_files_and_names(self):
@@ -235,11 +236,10 @@ class KryptonDoomsdayMacroTests(FakeHome):
         self.assertEqual(self.ctx.findings, [])
         self.mod("krypton-0.3.2.jar", {"fabric.mod.json": fabric("krypton", "Krypton"), "skid/krypton/Main.class": b"x"})
         self.mod("Krypton-Client.jar", {"fabric.mod.json": fabric("renderfix"), "a/b/C.class": b"x"})
-        os.makedirs(os.path.join(self.mc, ".krypton"))
+        os.makedirs(os.path.join(self.mc, "krypton-client"))
         self.scan_folders()
         hits = [f for f in self.ctx.findings if f.client == "Krypton Client"]
-        self.assertEqual(sorted(os.path.basename(f.path) for f in hits if f.severity == "detected"),
-                         ["Krypton-Client.jar", "krypton-0.3.2.jar"])
+        self.assertEqual([os.path.basename(f.path) for f in hits if f.path.endswith(".jar")], ["Krypton-Client.jar"])
         self.assertTrue([f for f in hits if "settings left behind" in f.title])
         self.assertFalse([f for f in self.ctx.findings if f.path.endswith("krypton-0.3.1.jar")])
 
@@ -260,7 +260,7 @@ class KryptonDoomsdayMacroTests(FakeHome):
 
     def test_macro_word(self):
         found = self.sigs.terms_in("AnchorMacro, crystal_macro, MACROS on, macroDelay=3, a macroblock, macroeconomics")
-        self.assertEqual(found, ["anchor macro", "macro"])
+        self.assertEqual(found, ["anchor macro", "crystal macro", "macro"])
         self.assertEqual(self.sigs.terms_in("video macroblock size"), [])
         self.assertEqual(sorted(self.sigs.module_keywords(["totemmacro", "sodiumoptions"])), ["macro"])
         os.makedirs(os.path.join(self.mc, "config"))
@@ -281,6 +281,134 @@ class KryptonDoomsdayMacroTests(FakeHome):
         self.scan_folders()
         self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("ui-lib.jar")], ["info"])
         self.assertEqual([f.severity for f in self.ctx.findings if f.path.endswith("ghost.jar")], ["suspicious"])
+
+
+def java_class(strings=(), debug=False):
+    """A minimal class file: just a constant pool holding these string literals."""
+    pool, index = b"", 1
+    for s in strings:
+        raw = s if isinstance(s, bytes) else s.encode("utf-8")
+        pool += b"\x01" + struct.pack(">H", len(raw)) + raw + b"\x08" + struct.pack(">H", index)
+        index += 2
+    if debug:
+        for s in (b"SourceFile", b"LineNumberTable"):
+            pool += b"\x01" + struct.pack(">H", len(s)) + s
+            index += 1
+    return b"\xca\xfe\xba\xbe\0\0\0\x41" + struct.pack(">H", index) + pool
+
+
+class ObfuscationTests(FakeHome):
+    def scan_one(self, name, files):
+        self.ctx = Context(self.sigs, home=self.home, system="Linux", proc_root=self.ctx.proc_root)
+        for old in os.listdir(os.path.join(self.mc, "mods")):
+            os.remove(os.path.join(self.mc, "mods", old))
+        self.mod(name, files)
+        self.scan_folders()
+        return {f.title.split(":")[0]: f.severity for f in self.ctx.findings}
+
+    def test_short_confusing_and_counter_names(self):
+        plain = java_class(["hello world"])
+        for names in (list("abcdefgh"), ["Il", "lI", "II", "ll", "IlI", "lIl"],
+                      ["aaaa" + a + b for a in "ab" for b in "abcdefgh"]):
+            got = self.scan_one("hud.jar", dict({"fabric.mod.json": fabric("hud")}, **{"x/y/%s.class" % n: plain for n in names}))
+            self.assertEqual(got.get("Useless obfuscation"), "suspicious", names)
+
+    def test_normal_and_partly_shrunk_mods_are_not_accused(self):
+        good = java_class(["hello world"], debug=True)
+        words = ["HudRenderer", "ConfigScreen", "KeyHandler", "Settings", "MixinPlayer", "Colors", "Vec", "UI", "Main", "Client"]
+        self.assertEqual(self.scan_one("hud.jar", dict({"fabric.mod.json": fabric("hud")}, **{"me/dev/hud/%s.class" % w: good for w in words})), {})
+        lib = {"org/apache/lib/%s.class" % c: good for c in "abcdefghijklmnop"}
+        self.assertEqual(self.scan_one("hud.jar", dict({"fabric.mod.json": fabric("hud")}, **lib, **{"me/dev/hud/%s.class" % w: good for w in words})), {})
+        some = dict({"me/dev/hud/%s.class" % w: good for w in words}, **{"me/dev/hud/%s.class" % c: good for c in "abc"})
+        self.assertEqual(self.scan_one("hud.jar", dict({"fabric.mod.json": fabric("hud")}, **some)), {"Partly obfuscated": "info"})
+
+    def test_minecraft_itself_is_exempt(self):
+        plain = java_class(["x"])
+        got = self.scan_one("client.jar", dict({"net/minecraft/client/main/Main.class": plain}, **{"%s.class" % c: plain for c in "abcdefghij"}))
+        self.assertNotIn("Useless obfuscation", got)
+
+    def test_encrypted_text_with_normal_names(self):
+        junk = java_class([bytes([1, 2, 3, 0x1f, 0x11, 0x05]) * 3 for _ in range(4)])
+        got = self.scan_one("hud.jar", dict({"fabric.mod.json": fabric("hud")}, **{"me/dev/hud/Part%s.class" % w: junk for w in ("One", "Two", "Three", "Four", "Five")}))
+        self.assertEqual(got.get("Useless obfuscation"), "suspicious")
+
+    def test_hidden_loader_is_detected_without_any_known_name(self):
+        loader = java_class(["defineClass", "javax/crypto/Cipher", "com/sun/jna/Native"])
+        got = self.scan_one("lighting-fix.jar", dict({"fabric.mod.json": fabric("lightfix")}, **{"%s.class" % c: loader for c in "abcdef"}))
+        self.assertEqual(got.get("Hidden loader"), "detected")
+        self.assertIn("defineClass", " ".join(self.find("Hidden loader")[0].evidence))
+
+    def test_obfuscated_cheat_needs_no_deep_scan(self):
+        cls = java_class(["Silent Aim", "Auto Crystal", "Kill Aura"])
+        self.assertEqual(self.scan_one("fps.jar", dict({"fabric.mod.json": fabric("fps")}, **{"q/%s.class" % c: cls for c in "abcdef"})).get("Obfuscated cheat"), "detected")
+
+    def test_impostor_and_honest_port_of_a_known_mod(self):
+        cls = java_class(["Silent Aim", "Auto Crystal"])
+        got = self.scan_one("ferritecore-8.jar", dict({"fabric.mod.json": fabric("ferritecore")}, **{"dev/x/%s.class" % c: cls for c in "abcdef"}))
+        self.assertEqual(got.get("Cheat disguised as ferritecore"), "detected")
+        port = java_class(["compress packets"], debug=True)
+        for mod_id in ("krypton", "krypton_fnp", "ferritecore"):
+            self.assertEqual(self.scan_one(mod_id + "-port.jar", dict({"fabric.mod.json": fabric(mod_id)}, **{
+                "org/port/%s.class" % w: port for w in ("Compressor", "Pipeline", "Flush", "Natives", "Varint")})), {}, mod_id)
+        got = self.scan_one("krypton-0.3.jar", dict({"fabric.mod.json": fabric("krypton")}, **{"q/%s.class" % c: cls for c in "abcdef"}))
+        self.assertEqual(self.find("Krypton Client")[0].severity, "detected")
+
+    def test_file_name_that_lies_about_the_mod(self):
+        good = java_class(["draw a chart"], debug=True)
+        names = ("Widget", "Screen", "Manager", "Render", "Main")
+        def files(mod_id, cls=good): return dict({"fabric.mod.json": fabric(mod_id)}, **{"me/x/%s.class" % w: cls for w in names})
+        self.assertEqual(self.scan_one("sodium-extra-fabric-0.8.3+mc1.21.11 (2).jar", files("charts")).get("File name does not match the mod inside"), "suspicious")
+        got = self.scan_one("sodium-extra-fabric-0.8.3+mc1.21.11 (2).jar", files("charts", java_class(["Aim Assist", "Auto Web"], debug=True)))
+        self.assertEqual(got.get("Cheat disguised as sodium-extra"), "detected")
+        for name, mod_id in (("sodium-shadowy-path-blocks-1.0.jar", "shadowy"), ("sodium-extra-0.8.jar", "sodium-extra-fork"), ("Krypton-Reno-1.jar", "krypton_fnp"), ("krypton-2.0.jar", "kreno")):
+            self.assertEqual(self.scan_one(name, files(mod_id)), {}, name)
+
+    def test_genuine_krypton_mentioning_its_client_side_is_clean(self):
+        cls = java_class(["Krypton client initialised"], debug=True)
+        self.ctx.deep = True
+        self.assertEqual(self.scan_one("krypton-client-0.3.jar", dict({"fabric.mod.json": fabric("krypton")}, **{
+            "me/steinborn/krypton/%s.class" % w: cls for w in ("KryptonClient", "Pipeline", "Flush", "Natives")})), {})
+
+    def test_meteor_addon_zip_tricks_and_framework(self):
+        meta = json.dumps({"id": "nice", "name": "Nice", "entrypoints": {"meteor": ["a.b.Addon"]}})
+        self.assertEqual(self.scan_one("nice.jar", {"fabric.mod.json": meta, "a/b/Addon.class": java_class(["x"])}).get("Meteor Client add-on"), "detected")
+        got = self.scan_one("hud.jar", {"fabric.mod.json": fabric("hud"), "a/b/Main.class": b"x", "a/b/Main2.class/": b"x"})
+        self.assertEqual(got.get("Jar built to break inspection tools"), "suspicious")
+        got = self.scan_one("hud.jar", dict({"fabric.mod.json": fabric("hud")}, **{"a/%s.class" % n: b"x" for n in ("ModuleManager", "ClickGui", "FriendManager", "TargetHud")}))
+        self.assertEqual(got.get("Built like a hacked client"), "suspicious")
+
+    def test_screen_share_hiding(self):
+        cls = java_class(["SetWindowDisplayAffinity"], debug=True)
+        self.ctx.deep = True
+        self.mod("overlay.jar", dict({"fabric.mod.json": fabric("overlay")}, **{"me/o/%s.class" % w: cls for w in ("Overlay", "Window", "Screen", "Main")}))
+        self.scan_folders()
+        self.assertEqual(self.find("Hides from screen sharing")[0].severity, "detected")
+
+    def test_same_file_in_two_places_keeps_its_own_path(self):
+        files = dict({"fabric.mod.json": fabric("hud")}, **{"x/%s.class" % c: java_class(["x"]) for c in "abcdef"})
+        a, b = self.mod("one.jar", files), self.mod("two.jar", files)
+        first, second = jars.analyze(a, self.sigs), jars.analyze(b, self.sigs)
+        self.assertEqual((first.name, second.name, second.obfuscation.level), ("one.jar", "two.jar", "heavy"))
+
+    def test_one_broken_check_does_not_stop_the_scan(self):
+        from nixtool.core import fmt_time
+        self.assertEqual((fmt_time(1e30), fmt_time(-1e18)), ("unknown", "unknown"))
+        self.mod("wurst.jar", {"fabric.mod.json": fabric("wurst"), "net/wurstclient/W.class": b"x"})
+        original = scan_mods._scan_versions
+        scan_mods._scan_versions = lambda *a: 1 / 0
+        try:
+            self.scan_folders()
+        finally:
+            scan_mods._scan_versions = original
+        self.assertTrue(self.find("Wurst"))
+        self.assertTrue([n for n in self.ctx.notes if n.startswith("CHECK FAILED") and "versions" in n])
+
+    def test_program_history(self):
+        data = struct.pack("<II", 0, 7).ljust(60, b"\0") + struct.pack("<q", int((1766138400 + 11644473600) * 1e7)) + b"\0" * 4
+        self.assertEqual(scan_traces.parse_userassist("P:\\Hfref\\c\\Ibyg.rkr", data), ("C:\\Users\\p\\Volt.exe", 7, 1766138400.0))
+        for program in ("C:/x/VoltClient.exe", "C:/x/AutoClicker.exe", "C:/x/trigger-bot.exe", "C:/x/krypton-setup.exe", "C:/x/notepad.exe"):
+            scan_traces.report_program(self.ctx, program, "ran", "Windows program history")
+        self.assertEqual(len(self.ctx.findings), 3)
 
 
 class LogAndTraceTests(FakeHome):

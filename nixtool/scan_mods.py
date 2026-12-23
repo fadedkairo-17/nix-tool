@@ -18,11 +18,9 @@ def _listdir(path):
 
 def scan(ctx, inst):
     label = "%s (%s)" % (inst.launcher, inst.name)
-    _scan_mods(ctx, inst, label)
-    _scan_versions(ctx, inst, label)
-    _scan_leftovers(ctx, inst, label)
-    _scan_resourcepacks(ctx, inst, label)
-    _scan_settings_text(ctx, inst, label)
+    for what, fn in (("mods", _scan_mods), ("versions", _scan_versions), ("leftover settings", _scan_leftovers),
+                     ("resource packs", _scan_resourcepacks), ("settings files", _scan_settings_text)):
+        ctx.guard("%s of %s" % (what, inst.path), fn, ctx, inst, label)
 
 
 TEXT_EXT = (".json", ".json5", ".toml", ".txt", ".cfg", ".conf", ".properties", ".yml", ".yaml", ".ini", ".xml")
@@ -78,7 +76,7 @@ def _scan_mods(ctx, inst, label):
                 continue
             info = jars.analyze(full, ctx.sigs, ctx.deep)
             inst.mods.append(info)
-            jars.report(info, ctx, "mod", where)
+            ctx.guard(full, jars.report, info, ctx, "mod", where)
             low = fname.lower()
             if info.error:
                 ctx.note("Could not fully read %s: %s" % (full, info.error))

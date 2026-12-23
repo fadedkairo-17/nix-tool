@@ -1,4 +1,5 @@
 """Looks for leftovers outside the game folders: Downloads, Desktop, temp, trash, recent files."""
+import codecs
 import glob
 import os
 import re
@@ -40,8 +41,8 @@ def check_file(ctx, full, where, shown_path=None, when_text=""):
     except OSError:
         size = -1
     if low.endswith(JAR_EXT) and 0 < size <= 256 * 1024 * 1024 and jars.is_zip(full):
-        info = jars.analyze(full, ctx.sigs, ctx.deep)
-        info.path, info.name = shown, name
+        info = jars.analyze(full, ctx.sigs, ctx.deep, name=name)
+        info.path = shown
         jars.report(info, ctx, "trace", where)
         return
     stem = os.path.splitext(low)[0]
@@ -86,12 +87,12 @@ def scan(ctx, skip_roots=()):
         if os.path.isdir(folder):
             for full in _walk(folder, 3):
                 if not skipped(full):
-                    check_file(ctx, full, "%s folder" % label, when_text=_mtime_text(full))
+                    ctx.guard(full, check_file, ctx, full, "%s folder" % label, when_text=_mtime_text(full))
     try:
         for name in os.listdir(ctx.home):
             full = os.path.join(ctx.home, name)
             if os.path.isfile(full):
-                check_file(ctx, full, "home folder", when_text=_mtime_text(full))
+                ctx.guard(full, check_file, ctx, full, "home folder", when_text=_mtime_text(full))
     except OSError:
         pass
     real_home = ctx.home == os.path.abspath(os.path.expanduser("~"))
@@ -101,18 +102,19 @@ def scan(ctx, skip_roots=()):
             for name in os.listdir(temp)[:MAX_FILES]:
                 full = os.path.join(temp, name)
                 if os.path.isfile(full):
-                    check_file(ctx, full, "temp folder", when_text=_mtime_text(full))
+                    ctx.guard(full, check_file, ctx, full, "temp folder", when_text=_mtime_text(full))
         except OSError:
             pass
     if ctx.is_windows and not real_home:
         return  # scanning another profile: the bins below belong to the current user
     if ctx.is_windows:
-        _recycle_bin(ctx)
-        _recent_items(ctx)
-        _prefetch(ctx)
+        ctx.guard("recycle bin", _recycle_bin, ctx)
+        ctx.guard("recent items", _recent_items, ctx)
+        ctx.guard("prefetch", _prefetch, ctx)
+        ctx.guard("program history", _program_history, ctx)
     else:
-        _trash(ctx)
-        _recently_used(ctx)
+        ctx.guard("trash", _trash, ctx)
+        ctx.guard("recently used", _recently_used, ctx)
 
 
 def _mtime_text(path):
@@ -221,6 +223,69 @@ def _recent_items(ctx):
                     "Recently opened item named like %s" % client["name"],
                     'Windows "Recent" has a shortcut to "%s"%s' % (target, _mtime_text(os.path.join(folder, name))),
                     os.path.join(folder, name), client=client["name"], location="Windows Recent items")
+
+
+def parse_userassist(name, data):
+    """Decode one UserAssist record -> (program path, times run, last run as epoch seconds)."""
+    program = codecs.decode(name, "rot13")
+    runs = struct.unpack_from("<I", data, 4)[0] if len(data) >= 8 else 0
+    filetime = struct.unpack_from("<q", data, 60)[0] if len(data) >= 68 else 0
+    return program, runs, filetime / 1e7 - 11644473600 if filetime > 0 else 0.0
+
+
+def _registry_values(path):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+            for i in range(winreg.QueryInfoKey(key)[1]):
+                name, value, _ = winreg.EnumValue(key, i)
+                yield name, value
+    except OSError:
+        return
+
+
+def report_program(ctx, program, detail, where):
+    """Flag a program Windows remembers running when its name matches a cheat, a tool or a cheat term."""
+    base = os.path.basename(program.replace("\\", "/"))
+    if not base.lower().endswith((".exe", ".jar", ".ahk", ".bat", ".lnk", ".msi")):
+        return
+    present = os.path.exists(program) if os.path.isabs(program) else None
+    if present is False:
+        detail += "; the file is gone now"
+    stem = os.path.splitext(base.lower())[0]
+    tool, hits, terms = ctx.sigs.tool_for(stem), ctx.sigs.by_filename(base), ctx.sigs.terms_in(stem)
+    if tool:
+        ctx.add(tool.get("severity", "suspicious"), "trace", "%s was run on this PC (%s)" % (tool["name"], tool["kind"]),
+                detail, program, location=where)
+    elif hits:
+        client = hits[0][0]
+        ctx.add("suspicious" if client.get("severity") != "info" else "info", "trace",
+                "Program named like %s was run" % client["name"], detail, program, client=client["name"], location=where)
+    elif terms:
+        ctx.add("suspicious", "trace", "Program named after a cheat was run: %s" % base,
+                "name contains %s; %s" % (", ".join(terms), detail), program, location=where)
+
+
+def _program_history(ctx):
+    """Programs this user started, as remembered by Explorer. Survives deleting the program."""
+    base = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist"
+    seen, records = set(), 0
+    for guid in ("{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", "{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}"):
+        for name, value in _registry_values("%s\\%s\\Count" % (base, guid)):
+            if isinstance(value, bytes) and len(value) == 72:   # other sizes are bookkeeping, not programs
+                records += 1
+                program, runs, last = parse_userassist(name, value)
+                seen.add(program.lower())
+                detail = "Windows counted %d start%s" % (runs, "" if runs == 1 else "s")
+                report_program(ctx, program, detail + (", last on " + fmt_time(last) if last else ""), "Windows program history")
+    for name, _ in _registry_values(r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"):
+        program = re.sub(r"\.(FriendlyAppName|ApplicationCompany)$", "", name)
+        if program.lower() not in seen:
+            seen.add(program.lower())
+            report_program(ctx, program, "Windows remembers this program being started", "Windows program history")
+    if records < 10:
+        ctx.note("Windows' launch counter holds only %d programs. It was cleared or app-launch tracking is turned off, "
+                 "so it cannot show how often something was run." % records)
 
 
 def _prefetch(ctx):

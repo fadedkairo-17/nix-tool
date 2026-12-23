@@ -25,8 +25,8 @@ cd nix-tool
 ### Debian, Ubuntu, Mint, Pop!_OS (.deb)
 
 ```sh
-wget https://github.com/fadedkairo-17/nix-tool/releases/latest/download/nix-tool_0.1.0_all.deb
-sudo apt install ./nix-tool_0.1.0_all.deb
+wget https://github.com/fadedkairo-17/nix-tool/releases/latest/download/nix-tool_0.2.0_all.deb
+sudo apt install ./nix-tool_0.2.0_all.deb
 nix-tool            # terminal scan
 nix-tool --gui      # the window (apt also offers python3-tk for it)
 ```
@@ -53,7 +53,7 @@ Easiest: download **`nix-tool.exe`** from the
 - **Scan current game** - checks the Minecraft that is running right now for injected and loaded clients
   (Java agents, injected DLLs, loaded mods, the current log). Takes a few seconds.
 - **Scan whole PC** - every launcher and game folder plus leftovers in Downloads, Desktop, temp, the recycle
-  bin and recent files. Takes about half a minute.
+  bin and recent files. Takes under a minute.
 
 A switch turns on the slower *deep scan*. Results appear in the window with the exact place of every trace,
 and *Open full report* shows the saved HTML report (in `Documents\Nix Tool reports`).
@@ -90,6 +90,11 @@ checks can run. On Windows, an administrator terminal additionally unlocks the P
 | The Minecraft process | `-javaagent` / native agents, `LD_PRELOAD` injection, ptrace attachment, JVM attach socket, jars the game has open that were **deleted from disk** (Linux), DLLs loaded from odd folders (Windows) |
 | Mods folders | Known cheat clients by mod id and Java package, unknown clients by cheat-module class names (KillAura, AimAssist, ...), jars nested inside jars, jars hidden under another extension, jars changed after the game started, loader stubs with every class in the default package |
 | Cheat terms | Anything that mentions cheat features such as *trigger bot*, *mace aura*, *auto crystal*, *auto cart*, *anchor macro*, *auto totem* or *aim assist* (spelled with or without spaces, dashes or underscores) in class names, language files, settings files, game logs outside of chat, file names and program names |
+| Useless obfuscation | Mods whose code was scrambled on purpose: meaningless names (`a`, `lIIl`, `aaaaaea`), encrypted text, obfuscator marks, archive tricks that break inspection tools. Bundled libraries, Minecraft itself and OptiFine are not counted |
+| Hidden loaders | Small obfuscated jars that decrypt data and turn it into running code, found by what they do rather than by name |
+| Fake identities | Jars that claim to be one of 78 popular mods (Sodium, FerriteCore, ...) without containing that mod's code, when they also hide code or show cheat features |
+| Risky abilities | Hiding windows from screen sharing, fake mouse/keyboard input, global key hooks, injecting into other Java programs (every mod with `--deep`; scrambled or fake mods always) |
+| Program history (Windows) | Programs this user started, even if the file was deleted since; only matches are reported. Flagged files also show where they were downloaded from |
 | Disguised mods | Jars that pretend to be a Fabric API module, e.g. a loose `fabric-rendering-indigo` jar (see below) |
 | Versions / libraries | Cheat client versions and launcher libraries (Impact, Wurst, Baritone, ...) |
 | Leftover settings | Folders cheat clients leave in the game directory (`meteor-client`, `wurst`, `prestige`, ...) |
@@ -130,6 +135,19 @@ player has it. Grim Client hides behind that name, so Nix Tool treats it three w
 
 Known Grim loader files are also matched by sha256, so renaming one does not hide it. The link between a
 disguise and a client is the `"client"` field of the `disguises` entry in `signatures.json`.
+
+### About "useless obfuscation"
+
+Scrambling a mod's code does not make it faster or better; it only stops people from checking what it does. Nix
+Tool reports it as **SUSPICIOUS** on its own, because some paid or private mods that are not cheats do it too. It
+becomes **DETECTED** when the scrambled jar also mentions cheat features, pretends to be a well-known mod, or
+behaves like a hidden loader. A jar with only a few shortened names is **INFO**.
+
+### About Krypton
+
+[Krypton](https://modrinth.com/mod/krypton) is a legitimate network optimiser and is never flagged, and neither are
+its ports (Krypton Reno, KryptonFoxified, ...). Only the separate cheat called *Krypton Client* is, or a jar that
+uses Krypton's id while hiding its code or containing cheat features.
 
 ## Results
 
@@ -184,13 +202,15 @@ entry looks like this:
   (`AnchorMacro`, `macro_delay`), except before the listed harmless endings (`macroblock`). Because such words
   are common, one on its own inside an ordinary mod jar is only INFO; in file names, settings files, logs and
   program names it is SUSPICIOUS.
-- A `disguises` entry with `"standalone": true` (used for Krypton) describes a real mod that cheats borrow the
-  name of: the genuine jar stays clean, a jar with that name or mod id but other code is reported as the client.
+- `"known_mods": {"ferritecore": ["malte0811/ferritecore"]}` lists popular mod ids and the Java packages the real
+  mod uses; `"lookalike_clients"` names the cheat known to borrow such an id.
+- `"capabilities"` are the abilities looked for in code, and `"client_framework"` the class names hacked clients
+  are built from.
 
-The Prestige, Volt, Doomsday and Krypton Client entries currently match on **names, mod ids and leftover
-folders only** (Krypton Client also by impersonating the real Krypton optimisation mod); Grim Client is
-additionally matched by its Fabric Renderer Indigo disguise and four known file hashes. If you have a sample
-of any of them, add its real Java package or sha256 to make the match certain.
+Most entries match on Java packages taken from each project's public source. Volt and Krypton Client match on
+**names, mod ids and leftover folders only**; Prestige and Doomsday also match packages seen in public copies that
+may differ from the paid clients; Grim Client is matched by its Fabric Renderer Indigo disguise and four known
+file hashes. If you have a sample, add its package or sha256 to make the match certain.
 
 ## Limits and fair use
 
@@ -203,7 +223,8 @@ of any of them, add its real Java package or sha256 to make the match certain.
 ## Development
 
 ```sh
-python3 -m unittest discover -s tests
+python3 tests/run_parallel.py               # all tests, one process per class
+python3 -m unittest discover -s tests       # the same tests one after another
 ```
 
 `python tools/make_icon.py` redraws the icon files (pure standard library, no Pillow), and

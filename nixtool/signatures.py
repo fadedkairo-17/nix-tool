@@ -32,6 +32,16 @@ class Signatures:
         self._hashes = {k.lower(): v for k, v in raw.get("hashes", {}).items()}
         self._by_client_name = {c["name"]: c for c in self.clients}
 
+        self.known_mods = {k.lower(): [g.strip("/").lower() for g in v] for k, v in raw.get("known_mods", {}).items() if v}
+        self._known_flat = {re.sub(r"[^a-z]", "", k): k for k in self.known_mods}
+        self._lookalikes = {k.lower(): v for k, v in raw.get("lookalike_clients", {}).items()}
+        self.obfuscation_exempt = [g.strip("/").lower() for g in raw.get("obfuscation_exempt", [])]
+        self.framework = {k.lower() for k in raw.get("client_framework", [])}
+        self._caps = {c["name"]: c for c in raw.get("capabilities", [])}
+        self._cap_tokens = [(c["name"], [[t.encode() for t in group] for group in c["all_of"]])
+                            for c in raw.get("capabilities", [])]
+        self.jar_cache = {}
+
         self._ids, self._names, self._vnames, self._cfg, self._fnames = {}, {}, {}, {}, {}
         self._packages, self.libraries, strings = [], [], {}
         for c in self.clients:
@@ -101,6 +111,24 @@ class Signatures:
         self._trace_re = _token_regex(raw.get("trace_keywords", []))
 
     # -- lookups ---------------------------------------------------------
+    def capability(self, name):
+        return self._caps[name]
+
+    def capabilities_in(self, data):
+        """Names of capabilities whose every token group has a match in one class file."""
+        return {name for name, groups in self._cap_tokens if all(any(t in data for t in g) for g in groups)}
+
+    def known_from_filename(self, name):
+        """The known mod a file name claims to be ("sodium-extra-fabric-0.8.3 (2).jar" -> "sodium-extra")."""
+        stem = re.sub(r"\.(jar|disabled|old|bak)\b", "", name.lower())
+        stem = re.split(r"[-_+ \[(]v?(?:mc)?\d", stem, maxsplit=1)[0]
+        stem = re.sub(r"[-_ ]+(fabric|forge|neoforge|quilt|mc|mod|client)(?=$|[-_ ])", "", stem)
+        return self._known_flat.get(re.sub(r"[^a-z]", "", stem), "")
+
+    def lookalike_client(self, mod_id):
+        """The cheat client that borrows this legitimate mod's name (krypton -> Krypton Client)."""
+        return self._lookalikes.get((mod_id or "").lower(), "")
+
     def by_id(self, mod_id):
         return self._ids.get((mod_id or "").lower())
 
